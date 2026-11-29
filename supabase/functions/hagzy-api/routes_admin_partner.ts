@@ -2,6 +2,7 @@ import { Hono } from '@hono/hono';
 import {
   attachBookingQrMeta,
   doesPartnerOwnVenue,
+  findUserByIdentity,
   isUserAdmin,
   resolveUserFromToken,
   verifyBookingQrSig,
@@ -62,10 +63,20 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
     if ('error' in auth) return auth.error;
 
     if (auth.isOwner) {
-      const [{ data: users }, { data: bookings }] = await Promise.all([
-        supabase.from('v_user_overview').select('*').order('created_at', { ascending: false }),
-        supabase.from('bookings').select('*').order('starts_at', { ascending: false }),
-      ]);
+      const { data: users } = await supabase
+        .from('v_user_overview')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      const userIds = (users || []).map(u => u.user_id).filter(Boolean);
+      const { data: bookings } = userIds.length > 0
+        ? await supabase
+            .from('bookings')
+            .select('*')
+            .in('customer_id', userIds)
+            .order('starts_at', { ascending: false })
+            .limit(1500)
+        : { data: [] };
       const bookingsByUser = new Map<string, any[]>();
       for (const b of bookings || []) {
         if (!b.customer_id) continue;
@@ -153,12 +164,11 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
     const { data: reqRow } = await supabase.from('partner_requests').select('*').eq('id', c.req.param('id')).maybeSingle();
     if (!reqRow) return c.json({ error: 'Partner request not found' }, 404);
 
-    const { data: users } = await supabase.from('users').select('*');
-    let userRow = (users || []).find(u =>
-      (reqRow.user_id && u.id === reqRow.user_id) ||
-      (reqRow.owner_email && (u.email || '').toLowerCase() === reqRow.owner_email.toLowerCase()) ||
-      (reqRow.owner_phone && normalizeLocalPhone(u.phone) === normalizeLocalPhone(reqRow.owner_phone)),
-    );
+    let userRow = await findUserByIdentity(supabase, {
+      id: reqRow.user_id || '',
+      email: reqRow.owner_email || '',
+      phone: reqRow.owner_phone || '',
+    });
 
     if (!userRow) {
       const uid = reqRow.user_id || `usr_${crypto.randomUUID().slice(0, 8)}`;
@@ -315,14 +325,11 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
 
     let resolvedOwnerId: string | null = null;
     if (merged.ownerEmail || merged.ownerPhone || merged.ownerId) {
-      const { data: users } = await supabase.from('users').select('*');
-      const targetEmail = String(merged.ownerEmail || '').trim().toLowerCase();
-      const targetPhone = normalizeLocalPhone(merged.ownerPhone || '');
-      const found = (users || []).find(u =>
-        (merged.ownerId && u.id === merged.ownerId) ||
-        (targetEmail && (u.email || '').toLowerCase() === targetEmail) ||
-        (targetPhone && normalizeLocalPhone(u.phone) === targetPhone),
-      );
+      const found = await findUserByIdentity(supabase, {
+        id: merged.ownerId ? String(merged.ownerId) : '',
+        email: merged.ownerEmail ? String(merged.ownerEmail) : '',
+        phone: merged.ownerPhone ? String(merged.ownerPhone) : '',
+      });
       if (found) {
         resolvedOwnerId = found.id;
         if (found.role !== 'owner' && auth.isOwner) {
@@ -332,7 +339,13 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
     }
 
     const extra: Record<string, unknown> = { ...(existing?.extra || {}) };
-    for (const k of ['nameAr', 'type', 'categories', 'addressAr', 'instapayHandle', 'vodafoneCashNumber', 'latitude', 'longitude', 'lat', 'lng', 'image', 'openingTime', 'closingTime', 'currency']) {
+    for (const k of [
+      'nameAr', 'type', 'categories', 'subCategories', 'addressAr',
+      'location', 'googleMapsUrl',
+      'instaPayAddress', 'instapayHandle', 'vodafoneCashNumber', 'walletNumber',
+      'openHour', 'closeHour', 'openingTime', 'closingTime',
+      'staffMembers', 'latitude', 'longitude', 'lat', 'lng', 'image', 'currency',
+    ]) {
       if (merged[k] !== undefined) extra[k] = merged[k];
     }
 
@@ -379,8 +392,18 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
         seenIds.add(unitId);
         const priceVal = u.pricePerHour ?? u.hourlyRate ?? u.price;
         const uExtra = (u.extra && typeof u.extra === 'object') ? { ...u.extra } : {};
-        if (u.imageUrl) uExtra.imageUrl = u.imageUrl;
-        if (u.description) uExtra.description = u.description;
+        for (const uk of [
+          'imageUrl', 'description', 'multiRate',
+          'pricing_mode', 'pricingMode',
+          'pricing_tiers', 'pricingTiers',
+          'custom_durations', 'customDurations',
+          'min_capacity', 'minCapacity',
+          'max_capacity', 'maxCapacity',
+          'specs_metadata', 'specsMetadata',
+          'buffer_minutes', 'bufferMinutes',
+        ]) {
+          if (u[uk] !== undefined) uExtra[uk] = u[uk];
+        }
         unitRows.push({
           id: unitId,
           venue_id: venueId,
@@ -450,20 +473,31 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
     return c.json({ success: true, syncedCount: count, totalVenues: count, firebaseReady: false, supabaseReady: true });
   });
 
-  // Admin Bookings & Analytics
+  // Admin Bookings & Analytics (SQL-filtered & bounded)
   app.get('/api/admin/bookings', async c => {
     const auth = await requireAdmin(c);
     if ('error' in auth) return auth.error;
-    const { data: rows } = await supabase.from('bookings').select('*').order('created_at', { ascending: false });
     if (auth.isOwner) {
+      const { data: rows } = await supabase
+        .from('bookings')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(500);
       const bookings = await Promise.all((rows || []).map(r => attachBookingQrMeta(mapBookingRowToJson(r))));
       return c.json({ success: true, bookings });
     }
 
     const venues = await loadAllVenuesWithUnits(supabase);
-    const ownedIds = new Set(venues.filter(v => doesPartnerOwnVenue(auth.claims, v)).map(v => v.id));
-    const scopedRows = (rows || []).filter(b => ownedIds.has(b.venue_id));
-    const scoped = await Promise.all(scopedRows.map(r => attachBookingQrMeta(mapBookingRowToJson(r))));
+    const ownedIds = venues.filter(v => doesPartnerOwnVenue(auth.claims, v)).map(v => v.id);
+    if (ownedIds.length === 0) return c.json({ success: true, bookings: [] });
+
+    const { data: rows } = await supabase
+      .from('bookings')
+      .select('*')
+      .in('venue_id', ownedIds)
+      .order('created_at', { ascending: false })
+      .limit(500);
+    const scoped = await Promise.all((rows || []).map(r => attachBookingQrMeta(mapBookingRowToJson(r))));
     return c.json({ success: true, bookings: scoped });
   });
 
@@ -474,18 +508,30 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
     const endDate = c.req.query('endDate');
     const venueId = c.req.query('venueId');
 
-    let query = supabase.from('bookings').select('*');
+    let ownedIds: string[] | null = null;
+    if (!auth.isOwner) {
+      const venues = await loadAllVenuesWithUnits(supabase);
+      ownedIds = venues.filter(v => doesPartnerOwnVenue(auth.claims, v)).map(v => v.id);
+      if (ownedIds.length === 0 || (venueId && !ownedIds.includes(venueId))) {
+        return c.json({
+          success: true,
+          analytics: {
+            totalBookings: 0,
+            confirmedCount: 0, completedCount: 0, cancelledCount: 0, expiredCount: 0, noShowCount: 0,
+            totalRevenueEgp: 0, totalDepositsEgp: 0, totalBalanceDueEgp: 0, lostRevenueEgp: 0,
+          },
+        });
+      }
+    }
+
+    let query = supabase.from('bookings').select('*').limit(2000);
     if (venueId) query = query.eq('venue_id', venueId);
+    else if (ownedIds) query = query.in('venue_id', ownedIds);
     if (startDate) query = query.gte('starts_at', new Date(startDate).toISOString());
     if (endDate) query = query.lte('starts_at', new Date(endDate).toISOString());
 
     const { data: rows } = await query;
-    let bookings = rows || [];
-    if (!auth.isOwner) {
-      const venues = await loadAllVenuesWithUnits(supabase);
-      const ownedIds = new Set(venues.filter(v => doesPartnerOwnVenue(auth.claims, v)).map(v => v.id));
-      bookings = bookings.filter(b => ownedIds.has(b.venue_id));
-    }
+    const bookings = rows || [];
 
     let totalRevenueEgp = 0, totalDepositsEgp = 0, totalBalanceDueEgp = 0, lostRevenueEgp = 0;
     let confirmedCount = 0, cancelledCount = 0, expiredCount = 0, noShowCount = 0, completedCount = 0;
@@ -534,7 +580,7 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
     }
 
     const bEnds = new Date(new Date(bRow.starts_at).getTime() + Number(bRow.duration_minutes || 60) * 60000).toISOString();
-    const { data: conflicts } = await supabase
+    let conflictQuery = supabase
       .from('bookings')
       .select('id, status, confirmed, expires_at')
       .eq('venue_id', bRow.venue_id)
@@ -543,6 +589,12 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
       .not('status', 'in', '("cancelled","expired","no_show")')
       .lt('starts_at', bEnds)
       .gt('ends_at', bRow.starts_at);
+    if (bRow.unit_id) {
+      conflictQuery = conflictQuery.eq('unit_id', bRow.unit_id);
+    } else {
+      conflictQuery = conflictQuery.is('unit_id', null);
+    }
+    const { data: conflicts } = await conflictQuery;
 
     const hasConflict = (conflicts || []).some(other =>
       other.status === 'confirmed' || other.confirmed || !other.expires_at || new Date(other.expires_at).getTime() > Date.now(),
@@ -769,39 +821,20 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
       return c.json({ error: `Cannot cancel booking from status '${bRow.status}'` }, 409);
     }
 
-    await supabase.from('bookings').update({
-      status: BOOKING_STATUS.CANCELLED,
-      cancelled: true,
-      cancelled_at: new Date().toISOString(),
-      expires_at: null,
-    }).eq('id', bRow.id);
+    const refundAmt = bRow.payment_method === 'wallet' && bRow.customer_id
+      ? Number(bRow.actual_paid_amount || bRow.due_now || bRow.deposit_amount || bRow.total_price || 0)
+      : 0;
 
-    await supabase.from('audit_log').insert({
-      id: `aud_${Date.now()}_${crypto.randomUUID().slice(0, 5)}`,
-      booking_id: bRow.id,
-      venue_id: bRow.venue_id,
-      user_id: bRow.customer_id,
-      action: 'booking_transition',
-      from_status: bRow.status,
-      to_status: BOOKING_STATUS.CANCELLED,
-      actor: String(auth.claims.email || 'admin'),
-      reason: 'Admin cancelled booking',
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_cancel_booking_atomic', {
+      p_booking_id: bRow.id,
+      p_actor: String(auth.claims.email || 'admin'),
+      p_reason: 'Admin cancelled booking',
+      p_refund_user_id: refundAmt > 0 ? bRow.customer_id : null,
+      p_refund_amount: refundAmt,
+      p_allow_past: true,
     });
-
-    if (bRow.payment_method === 'wallet' && bRow.customer_id) {
-      const refundAmt = Number(bRow.actual_paid_amount || bRow.due_now || bRow.deposit_amount || bRow.total_price || 0);
-      if (refundAmt > 0) {
-        await supabase.rpc('rpc_apply_wallet_entry_atomic', {
-          p_entry_id: `led_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
-          p_user_id: bRow.customer_id,
-          p_booking_id: bRow.id,
-          p_amount: refundAmt,
-          p_entry_type: 'REFUND',
-          p_reference_id: bRow.id,
-          p_description: `Admin cancellation refund for booking ${bRow.id}`,
-          p_actor: String(auth.claims.email || 'admin'),
-        });
-      }
+    if (rpcErr || !rpcRes?.ok) {
+      return c.json({ error: rpcRes?.error || rpcErr?.message || 'Admin cancellation failed' }, (rpcRes?.status || 500) as any);
     }
 
     if (bRow.customer_phone) {
@@ -857,6 +890,11 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
     const { bookingId, userId } = await c.req.json().catch(() => ({}));
     if (!bookingId && !userId) return c.json({ error: 'bookingId or userId is required to attach payment' }, 400);
 
+    // Block partner wallet escalation even when bookingId is also supplied
+    if (userId && !auth.isOwner) {
+      return c.json({ error: 'Forbidden: Only platform admins can credit customer wallets directly' }, 403);
+    }
+
     if (bookingId) {
       const { data: bRow } = await supabase.from('bookings').select('*').eq('id', bookingId).maybeSingle();
       if (!bRow) return c.json({ error: 'Booking not found' }, 404);
@@ -866,22 +904,45 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
           return c.json({ error: 'Forbidden: You do not own the venue for this booking' }, 403);
         }
       }
+      if (!canTransition(bRow.status, BOOKING_STATUS.CONFIRMED)) {
+        return c.json({ error: `Cannot confirm booking from status '${bRow.status}'` }, 409);
+      }
+
+      const bEnds = new Date(new Date(bRow.starts_at).getTime() + Number(bRow.duration_minutes || 60) * 60000).toISOString();
+      let conflictQuery = supabase
+        .from('bookings')
+        .select('id, status, confirmed, expires_at')
+        .eq('venue_id', bRow.venue_id)
+        .eq('cancelled', false)
+        .neq('id', bRow.id)
+        .not('status', 'in', '("cancelled","expired","no_show")')
+        .lt('starts_at', bEnds)
+        .gt('ends_at', bRow.starts_at);
+      if (bRow.unit_id) conflictQuery = conflictQuery.eq('unit_id', bRow.unit_id);
+      else conflictQuery = conflictQuery.is('unit_id', null);
+      const { data: conflicts } = await conflictQuery;
+      const hasConflict = (conflicts || []).some(other =>
+        other.status === 'confirmed' || other.confirmed || !other.expires_at || new Date(other.expires_at).getTime() > Date.now(),
+      );
+      if (hasConflict) {
+        return c.json({ error: 'Cannot attach payment: slot is already confirmed by another booking.' }, 409);
+      }
+
       const { data: updatedBooking } = await supabase.from('bookings').update({
-        status: 'confirmed',
+        status: BOOKING_STATUS.CONFIRMED,
         confirmed: true,
         due_now: 0,
         actual_paid_amount: Number(item.amount || 0),
         payment_method: item.payment_method,
         payment_reference: item.provider_ref || '',
         confirmed_at: new Date().toISOString(),
+        expires_at: null,
       }).eq('id', bRow.id).select('*').single();
 
       if (updatedBooking) {
         const venueObj = await loadFullVenueWithUnits(supabase, updatedBooking.venue_id);
         await notifyVenueOwner(supabase, { venue: venueObj, booking: updatedBooking, eventType: 'booking_confirmed' });
       }
-    } else if (!auth.isOwner) {
-      return c.json({ error: 'Forbidden: Only platform admins can credit customer wallets directly' }, 403);
     }
 
     if (userId) {

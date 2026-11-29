@@ -29,7 +29,7 @@ before(async () => {
   proc = spawn('node', ['index.js'], {
     cwd: path.join(__dirname, '..'),
     env: { ...process.env, NODE_ENV: 'test', PORT, JWT_SECRET: 'test-secret',
-           ADMIN_EMAIL: 'admin@test.dev', ADMIN_PHONE: '01000000001', ADMIN_PASSWORD: 'correct-horse', PAYMENT_LISTENER_KEY: 'test-listener-secret', PAYMENT_WEBHOOK_SECRET: 'test-webhook-secret', HAGZY_DATA_DIR: dataDir },
+           ADMIN_EMAIL: 'admin@test.dev', ADMIN_PHONE: '01000000001', ADMIN_PASSWORD: 'correct-horse', PAYMENT_LISTENER_KEY: 'test-listener-secret', PAYMENT_WEBHOOK_SECRET: 'test-webhook-secret', WHATSAPP_WEBHOOK_SECRET: 'test-wa-secret', HAGZY_DATA_DIR: dataDir },
     stdio: 'ignore',
   });
   for (let i = 0; i < 50; i++) {
@@ -115,11 +115,13 @@ test('customers cannot self-confirm; overlapping slots are rejected', async () =
 });
 
 test('payment proof records a reference but does not confirm the booking', async () => {
-  const b = (await call('POST', '/api/bookings', { body: booking() })).json.booking;
-  const r = await call('POST', `/api/bookings/${b.id}/payment-proof`, { body: { method: 'instapay', reference: 'REF123456' } });
+  const b = (await call('POST', '/api/bookings', { token: cust, body: booking() })).json.booking;
+  const unauthProof = await call('POST', `/api/bookings/${b.id}/payment-proof`, { body: { method: 'instapay', reference: 'REF123456' } });
+  assert.equal(unauthProof.status, 401);
+  const r = await call('POST', `/api/bookings/${b.id}/payment-proof`, { token: cust, body: { method: 'instapay', reference: 'REF123456' } });
   assert.equal(r.status, 200);
   assert.equal(r.json.booking.status, 'pending_payment');
-  assert.equal((await call('POST', `/api/bookings/${b.id}/payment-proof`, { body: { method: 'instapay', reference: 'x' } })).status, 400);
+  assert.equal((await call('POST', `/api/bookings/${b.id}/payment-proof`, { token: cust, body: { method: 'instapay', reference: 'x' } })).status, 400);
   const pub = await call('GET', `/api/bookings/${b.id}`);
   assert.equal(pub.json.booking.phone, undefined, 'public status must not leak contact details');
 });
@@ -274,15 +276,22 @@ test('customer booking cancellation authorizes owner and rejects non-owners', as
 });
 
 test('WhatsApp webhook and chatbot message handler process questions and booking lookups', async () => {
-  // 1. In-app chatbot message
+  // 1. In-app chatbot message (generic FAQ works without login)
   const chat = await call('POST', '/api/chatbot/message', {
     body: { message: 'طرق الدفع والعربون' }
   });
   assert.equal(chat.status, 200);
   assert.ok(chat.json.reply.includes('فوري') || chat.json.reply.includes('InstaPay'));
 
-  // 2. UltraMsg inbound WhatsApp webhook with own message (fromMe: true -> ignored)
+  // 2. Unauthenticated WhatsApp webhook rejected
+  const unauthWa = await call('POST', '/api/whatsapp/webhook', {
+    body: { data: { fromMe: false, from: '201024129393@c.us', body: 'حجزي' } }
+  });
+  assert.equal(unauthWa.status, 401);
+
+  // 3. UltraMsg inbound WhatsApp webhook with own message (fromMe: true -> ignored)
   const webhookOwn = await call('POST', '/api/whatsapp/webhook', {
+    headers: { 'x-webhook-secret': 'test-wa-secret' },
     body: {
       data: {
         fromMe: true,
@@ -294,8 +303,9 @@ test('WhatsApp webhook and chatbot message handler process questions and booking
   assert.equal(webhookOwn.status, 200);
   assert.equal(webhookOwn.json.status, 'ignored_own_message');
 
-  // 3. UltraMsg inbound WhatsApp message from customer
+  // 4. UltraMsg inbound WhatsApp message from customer
   const webhookCust = await call('POST', '/api/whatsapp/webhook', {
+    headers: { 'x-webhook-secret': 'test-wa-secret' },
     body: {
       data: {
         fromMe: false,
@@ -352,8 +362,10 @@ test('Android listener automates Vodafone Cash & InstaPay zero-touch verificatio
   assert.equal(listenerRes.json.matched, true);
   assert.equal(listenerRes.json.bookingId, bookingId);
 
-  // Verify intent status updated to VERIFIED
-  const checkIntent = await call('GET', `/api/payments/intent/${intentRes.json.intentId}`);
+  // Verify unauthenticated intent poll is rejected (401) and owner poll returns VERIFIED (200)
+  const unauthIntent = await call('GET', `/api/payments/intent/${intentRes.json.intentId}`);
+  assert.equal(unauthIntent.status, 401);
+  const checkIntent = await call('GET', `/api/payments/intent/${intentRes.json.intentId}`, { token: cust });
   assert.equal(checkIntent.status, 200);
   assert.equal(checkIntent.json.status, 'VERIFIED');
 
@@ -424,8 +436,11 @@ test('Android listener automates Vodafone Cash & InstaPay zero-touch verificatio
   assert.equal(retroIntent.status, 200);
   assert.equal(retroIntent.json.status, 'VERIFIED');
 
-  // 7. Overpayment: customer sends 150 EGP when booking deposit is 100 EGP
-  const bResOver = await call('POST', '/api/bookings', { token: cust, body: booking({ price: 250, depositAmount: 100 }) });
+  // 7. Overpayment: customer sends 150 EGP when server-computed deposit is 100 EGP (200m of 100 EGP/hr * 30% = 100 EGP)
+  // Also verifies a customer cannot downgrade depositAmount below server calculation.
+  const bResOver = await call('POST', '/api/bookings', { token: cust, body: booking({ startsAt: slot(25), durationMinutes: 200, depositAmount: 1, dueNow: 1 }) });
+  assert.equal(bResOver.status, 200);
+  assert.equal(bResOver.json.booking.depositAmount, 100);
   const overBookingId = bResOver.json.booking.id;
 
   const overIntent = await call('POST', '/api/payments/intent', {
@@ -761,4 +776,52 @@ test('whitelisted admin can book unowned venue as customer while walk-in remains
     },
   });
   assert.equal(adminWalkInForbidden.status, 403);
+});
+
+test('PATCH /api/bookings/:id/reschedule enforces auth, 2h cutoff, and unit overlap checks', async () => {
+  const startA = slot(20);
+  const startB = slot(21);
+  const resCreate = await call('POST', '/api/bookings', {
+    token: cust,
+    body: booking({ startsAt: startA, durationMinutes: 60 }),
+  });
+  assert.equal(resCreate.status, 200);
+  const bkId = resCreate.json.booking.id;
+
+  const blocker = await call('POST', '/api/bookings', {
+    token: cust,
+    body: booking({ startsAt: startB, durationMinutes: 60 }),
+  });
+  assert.equal(blocker.status, 200);
+
+  // 1. Unauthenticated reschedule rejected
+  const unauthRes = await call('PATCH', `/api/bookings/${bkId}/reschedule`, {
+    body: { startTime: slot(22), durationMinutes: 60 },
+  });
+  assert.equal(unauthRes.status, 401);
+
+  // 2. Different customer phone rejected
+  const otpOther = (await call('POST', '/api/auth/customer-otp/request', { body: { phone: '01033334444' } })).json.testOtp;
+  const otherCust = (await call('POST', '/api/auth/customer-otp/verify', { body: { phone: '01033334444', code: otpOther } })).json.token;
+  const wrongOwner = await call('PATCH', `/api/bookings/${bkId}/reschedule`, {
+    token: otherCust,
+    body: { startTime: slot(22), durationMinutes: 60 },
+  });
+  assert.equal(wrongOwner.status, 403);
+
+  // 3. Reschedule into occupied unit slot fails with 409 (using startsAt)
+  const overlapRes = await call('PATCH', `/api/bookings/${bkId}/reschedule`, {
+    token: cust,
+    body: { startsAt: startB, durationMinutes: 60 },
+  });
+  assert.equal(overlapRes.status, 409);
+
+  // 4. Valid free future slot > 2h succeeds (and startTime alias is accepted)
+  const freeSlot = slot(25);
+  const okRes = await call('PATCH', `/api/bookings/${bkId}/reschedule`, {
+    token: cust,
+    body: { startTime: freeSlot, durationMinutes: 90 },
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.json.booking.durationMinutes, 90);
 });

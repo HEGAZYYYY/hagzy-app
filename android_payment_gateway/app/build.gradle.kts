@@ -20,7 +20,7 @@ android {
         // Build config fields for Webhook destination & Secret (injected from ENV / properties)
         val webhookUrl = (project.findProperty("PAYMENT_WEBHOOK_URL") as? String)
             ?: System.getenv("PAYMENT_WEBHOOK_URL")
-            ?: "https://qgimngblsrfgzavuxpde.supabase.co/functions/v1/hagzy-api/api/payments/webhook"
+            ?: "https://qgimngblsrfgzavuxpde.supabase.co/functions/v1/hagzy-api/api/payments/listener"
         val webhookSecret = (project.findProperty("PAYMENT_WEBHOOK_SECRET") as? String)
             ?: System.getenv("PAYMENT_WEBHOOK_SECRET")
             ?: ""
@@ -31,7 +31,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

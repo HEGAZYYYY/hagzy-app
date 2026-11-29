@@ -34,21 +34,46 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
       return c.json({ error: 'bookingId, paymentMethod, and senderIdentifier are required' }, 400);
     }
 
+    const isTopUp = String(bookingId).startsWith('wallet_topup_');
+    if (isTopUp && !resolved?.userRow) {
+      return c.json({ error: 'Authentication required to top up wallet' }, 401);
+    }
+
     const method = paymentMethod === 'MOBILE_WALLET' ? 'MOBILE_WALLET' : 'INSTAPAY';
     const normalizedSender = normalizeSenderId(method, senderIdentifier);
     if (!normalizedSender) return c.json({ error: 'Invalid sender identifier' }, 400);
 
     let bookingRow: Record<string, any> | null = null;
-    if (!String(bookingId).startsWith('wallet_topup_')) {
+    if (!isTopUp) {
       const { data } = await supabase.from('bookings').select('*').eq('id', bookingId).maybeSingle();
       bookingRow = data;
+      if (!bookingRow) {
+        return c.json({ error: 'Booking not found' }, 404);
+      }
+      if (bookingRow.cancelled || bookingRow.status === 'cancelled' || bookingRow.status === 'expired') {
+        return c.json({ error: 'Booking has been cancelled or expired' }, 409);
+      }
+      if (bookingRow.expires_at && new Date(bookingRow.expires_at).getTime() < Date.now() && !bookingRow.confirmed) {
+        return c.json({ error: 'Booking hold has expired' }, 410);
+      }
+      if (bookingRow.customer_id) {
+        if (!resolved?.userRow) {
+          return c.json({ error: 'Authentication required for this booking payment intent' }, 401);
+        }
+        const isOwner =
+          bookingRow.customer_id === resolved.userRow.id ||
+          isUserAdmin(resolved.claims);
+        if (!isOwner) {
+          return c.json({ error: 'Forbidden: Booking belongs to another account' }, 403);
+        }
+      }
     }
 
     const rawAmount = bookingRow
       ? Number(bookingRow.due_now ?? bookingRow.deposit_amount ?? bookingRow.total_price ?? 0)
       : Number(body.expectedAmount ?? body.amount ?? 0);
-    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
-      return c.json({ error: 'Valid payable amount is required' }, 400);
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0 || (isTopUp && (rawAmount < 5 || rawAmount > 10000))) {
+      return c.json({ error: isTopUp ? 'Wallet top-up must be between 5 and 10,000 EGP' : 'Valid payable amount is required' }, 400);
     }
 
     let receiverWallet = method === 'INSTAPAY'
@@ -58,22 +83,36 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
     if (bookingRow?.venue_id) {
       const { data: venueRow } = await supabase
         .from('venues')
-        .select('instapay_address, wallet_number, vodafone_cash_number')
+        .select('phone, extra')
         .eq('id', bookingRow.venue_id)
         .maybeSingle();
       if (venueRow) {
-        if (method === 'INSTAPAY' && venueRow.instapay_address) {
-          receiverWallet = String(venueRow.instapay_address).trim();
-        } else if (method === 'MOBILE_WALLET' && (venueRow.vodafone_cash_number || venueRow.wallet_number)) {
-          receiverWallet = String(venueRow.vodafone_cash_number || venueRow.wallet_number).trim();
+        const vExtra = (venueRow.extra && typeof venueRow.extra === 'object') ? venueRow.extra : {};
+        const vInsta = String(vExtra.instaPayAddress || vExtra.instapayHandle || '').trim();
+        const vWallet = String(vExtra.vodafoneCashNumber || vExtra.walletNumber || venueRow.phone || '').trim();
+        if (method === 'INSTAPAY' && vInsta) {
+          receiverWallet = vInsta;
+        } else if (method === 'MOBILE_WALLET' && vWallet) {
+          receiverWallet = vWallet;
         }
       }
     }
 
+    // Cancel prior open AWAITING_TRANSFER intent for same booking so uq_open_intent_per_booking stays clean
+    if (bookingRow?.id) {
+      await supabase
+        .from('payment_intents')
+        .update({ status: 'CANCELLED', updated_at: new Date().toISOString() })
+        .eq('booking_id', bookingRow.id)
+        .eq('status', 'AWAITING_TRANSFER');
+    }
+
+    const now = new Date();
     const { data: openIntents } = await supabase
       .from('payment_intents')
       .select('*')
-      .eq('status', 'AWAITING_TRANSFER');
+      .eq('status', 'AWAITING_TRANSFER')
+      .gt('expires_at', now.toISOString());
 
     const payableAmount = generateUniquePayableAmount(
       rawAmount,
@@ -82,7 +121,6 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
       normalizedSender,
     );
     const intentId = `pi_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
-    const now = new Date();
     const expiresAt = new Date(now.getTime() + 15 * 60 * 1000).toISOString();
 
     const { data: saved, error } = await supabase
@@ -104,7 +142,7 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
 
     if (error || !saved) return c.json({ error: error?.message || 'Could not create payment intent' }, 500);
 
-    // Retroactive 15-minute unclaimed payment_event matching (if customer paid just before creating intent)
+    // Retroactive 15-minute unclaimed payment_event matching via atomic RPC
     const fifteenMinAgoIso = new Date(now.getTime() - 15 * 60 * 1000).toISOString();
     const { data: unclaimedEvents } = await supabase
       .from('payment_events')
@@ -125,100 +163,55 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
 
     if (retroactiveEvent) {
       const evtAmount = Number(retroactiveEvent.amount || 0);
-      const excessAmount = Math.max(0, Number((evtAmount - payableAmount).toFixed(2)));
       const verifiedAtIso = new Date().toISOString();
+      const { data: rpcRes } = await supabase.rpc('rpc_finalize_payment_atomic', {
+        p_intent_id: saved.id,
+        p_event_id: retroactiveEvent.id,
+        p_actual_amount: evtAmount,
+        p_provider_ref: retroactiveEvent.provider_ref || '',
+        p_raw_text: retroactiveEvent.raw_text || '',
+        p_actor: 'payment_oracle_retroactive',
+      });
 
-      await supabase
-        .from('payment_intents')
-        .update({
-          status: 'VERIFIED',
-          verified_at: verifiedAtIso,
-          actual_amount: evtAmount,
-          excess_amount: excessAmount,
-        })
-        .eq('id', saved.id);
-
-      await supabase
-        .from('payment_events')
-        .update({
-          is_claimed: true,
-          matched_intent_id: saved.id,
-          ...(saved.booking_id ? { booking_id: saved.booking_id } : {}),
-        })
-        .eq('id', retroactiveEvent.id);
-
-      // Resolve any stale UNMATCHED review-queue entry created when the transfer arrived first
-      await supabase
-        .from('payment_review_queue')
-        .update({
-          status: 'RESOLVED',
-          resolved_by: 'payment_oracle_retroactive',
-          resolved_at: verifiedAtIso,
-          attached_to: { bookingId: saved.booking_id || saved.raw_booking_id, intentId: saved.id },
-        })
-        .eq('status', 'UNMATCHED')
-        .eq('payment_method', method)
-        .eq('sender_identifier', normalizedSender)
-        .eq('amount', evtAmount);
-
-      if (saved.raw_booking_id?.startsWith('wallet_topup_') && saved.user_id) {
-        await supabase.rpc('rpc_apply_wallet_entry_atomic', {
-          p_entry_id: `led_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
-          p_user_id: saved.user_id,
-          p_booking_id: null,
-          p_amount: evtAmount,
-          p_entry_type: 'TOPUP',
-          p_reference_id: saved.id,
-          p_description: `Retroactive wallet top-up via ${method}`,
-          p_actor: 'payment_oracle',
-        });
-      } else if (saved.booking_id && bookingRow && !bookingRow.cancelled) {
+      if (rpcRes?.matched) {
         await supabase
-          .from('bookings')
+          .from('payment_review_queue')
           .update({
-            status: 'confirmed',
-            confirmed: true,
-            due_now: 0,
-            actual_paid_amount: evtAmount,
-            excess_amount: excessAmount,
-            payment_method: method,
-            payment_reference: retroactiveEvent.provider_ref || '',
-            confirmed_at: verifiedAtIso,
-            expires_at: null,
+            status: 'RESOLVED',
+            resolved_by: 'payment_oracle_retroactive',
+            resolved_at: verifiedAtIso,
+            attached_to: { bookingId: saved.booking_id || saved.raw_booking_id, intentId: saved.id },
           })
-          .eq('id', bookingRow.id);
+          .eq('status', 'UNMATCHED')
+          .eq('payment_method', method)
+          .eq('sender_identifier', normalizedSender)
+          .eq('amount', evtAmount);
 
-        if (excessAmount > 0 && bookingRow.customer_id) {
-          await supabase.rpc('rpc_apply_wallet_entry_atomic', {
-            p_entry_id: `led_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
-            p_user_id: bookingRow.customer_id,
-            p_booking_id: bookingRow.id,
-            p_amount: excessAmount,
-            p_entry_type: 'EXCESS_PAYMENT',
-            p_reference_id: saved.id,
-            p_description: `Excess transfer credited for booking ${bookingRow.id}`,
-            p_actor: 'payment_oracle',
+        if (saved.booking_id && bookingRow && !bookingRow.cancelled) {
+          if (bookingRow.customer_phone) {
+            await sendSmsOrWhatsApp({
+              phone: bookingRow.customer_phone,
+              message: `✅ تم التحقق من تحويلك وتأكيد حجزك في حجزي بنجاح! رقم الحجز: ${bookingRow.id}.`,
+            });
+          }
+          const venueObj = bookingRow.venue_id ? await loadFullVenueWithUnits(supabase, bookingRow.venue_id) : null;
+          await notifyVenueOwner(supabase, {
+            venue: venueObj,
+            booking: { ...bookingRow, status: 'confirmed', confirmed: true, actual_paid_amount: evtAmount },
+            eventType: 'booking_confirmed',
           });
         }
 
-        if (bookingRow.customer_phone) {
-          await sendSmsOrWhatsApp({
-            phone: bookingRow.customer_phone,
-            message: `✅ تم التحقق من تحويلك وتأكيد حجزك في حجزي بنجاح! رقم الحجز: ${bookingRow.id}.`,
-          });
+        const { data: refreshedIntent } = await supabase.from('payment_intents').select('*').eq('id', saved.id).maybeSingle();
+        if (refreshedIntent) {
+          Object.assign(saved, refreshedIntent);
+        } else {
+          saved.status = 'VERIFIED';
+          saved.verified_at = verifiedAtIso;
+          saved.actual_amount = evtAmount;
+          saved.excess_amount = Number(rpcRes.excessAmount || 0);
         }
-        const venueObj = bookingRow.venue_id ? await loadFullVenueWithUnits(supabase, bookingRow.venue_id) : null;
-        await notifyVenueOwner(supabase, {
-          venue: venueObj,
-          booking: { ...bookingRow, status: 'confirmed', confirmed: true, actual_paid_amount: evtAmount },
-          eventType: 'booking_confirmed',
-        });
       }
-
-      saved.status = 'VERIFIED';
-      saved.verified_at = verifiedAtIso;
-      saved.actual_amount = evtAmount;
-      saved.excess_amount = excessAmount;
     }
 
     return c.json({
@@ -238,9 +231,21 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
   });
 
   app.get('/api/payments/intent/:intentId', async c => {
+    const authHeader = c.req.header('authorization') || '';
+    const resolved = authHeader.startsWith('Bearer ')
+      ? await resolveUserFromToken(supabase, authHeader.slice(7))
+      : null;
+
     const intentId = c.req.param('intentId');
     const { data: intent } = await supabase.from('payment_intents').select('*').eq('id', intentId).maybeSingle();
     if (!intent) return c.json({ error: 'Payment intent not found' }, 404);
+
+    if (intent.user_id) {
+      if (!resolved?.userRow) return c.json({ error: 'Authentication required' }, 401);
+      if (resolved.userRow.id !== intent.user_id && !isUserAdmin(resolved.claims)) {
+        return c.json({ error: 'Forbidden' }, 403);
+      }
+    }
 
     if (intent.status !== 'VERIFIED' && intent.booking_id) {
       const { data: b } = await supabase.from('bookings').select('status, confirmed').eq('id', intent.booking_id).maybeSingle();
@@ -258,7 +263,7 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
       user_id: intent.user_id || 'guest',
       payment_method: intent.payment_method,
       receiver_wallet: intent.receiver_wallet,
-      expected_sender_identifier: intent.expected_sender_identifier,
+      ...(intent.user_id || resolved?.userRow ? { expected_sender_identifier: intent.expected_sender_identifier } : {}),
       expected_amount: Number(intent.expected_amount),
       ...(intent.actual_amount != null ? { actual_amount: Number(intent.actual_amount) } : {}),
       ...(Number(intent.excess_amount || 0) > 0 ? { excess_amount: Number(intent.excess_amount) } : {}),
@@ -296,6 +301,12 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
 
   // Android Listener Status & Heartbeat
   const handleStatus = async (c: any) => {
+    const authHeader = c.req.header('authorization') || '';
+    const resolved = authHeader.startsWith('Bearer ')
+      ? await resolveUserFromToken(supabase, authHeader.slice(7))
+      : null;
+    const isAdmin = Boolean(resolved && isUserAdmin(resolved.claims));
+
     const { data: row } = await supabase.from('gateway_heartbeats').select('*').eq('id', 'default').maybeSingle();
     const lastMs = row?.last_heartbeat_at ? new Date(row.last_heartbeat_at).getTime() : null;
     const isActive = lastMs ? Date.now() - lastMs < 15 * 60 * 1000 : false;
@@ -307,7 +318,7 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
       serverTime: new Date().toISOString(),
       isListenerActive: isActive,
       lastHeartbeatAt: row?.last_heartbeat_at || null,
-      recentLogs: Array.isArray(row?.recent_logs) ? row.recent_logs : [],
+      ...(isAdmin ? { recentLogs: Array.isArray(row?.recent_logs) ? row.recent_logs : [] } : {}),
     });
   };
   app.get('/api/payments/listener/status', handleStatus);
@@ -315,9 +326,23 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
 
   const handleHeartbeat = async (c: any) => {
     const secret = getEnv('PAYMENT_LISTENER_KEY') || getEnv('PAYMENT_WEBHOOK_SECRET');
+    if (!secret) return c.json({ error: 'Listener secret not configured' }, 503);
+
+    const rawBody = await c.req.text().catch(() => '');
+    const sig = c.req.header('x-signature') || c.req.header('x-hagzy-signature') || '';
+    const ts = c.req.header('x-timestamp');
     const auth = c.req.header('authorization') || '';
     const key = c.req.header('x-listener-key') || (auth ? auth.replace(/^Bearer\s+/i, '') : '');
-    if (!secret || !key || !safeEqual(key, secret)) {
+
+    let ok = false;
+    if (sig) {
+      if (!ts) return c.json({ error: 'Missing X-Timestamp header' }, 401);
+      const hmacCheck = await verifyWebhookHmac(secret, sig, ts, rawBody || '{"source":"hagzy_android_gateway"}');
+      ok = hmacCheck.ok;
+    } else if (key) {
+      ok = safeEqual(key.trim(), secret);
+    }
+    if (!ok) {
       return c.json({ error: 'Unauthorized heartbeat' }, 401);
     }
     const nowIso = new Date().toISOString();
@@ -436,8 +461,21 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
     return c.json({ status: 'online', endpoint: 'POST /api/payments/android-listener', serverTime: new Date().toISOString() });
   });
 
-  // WhatsApp Webhook & In-App Chatbot
+  // WhatsApp Webhook (verified by shared secret) & In-App Chatbot (authenticated for personal booking lookups)
   const handleWhatsapp = async (c: any) => {
+    const expectedSecret = getEnv('WHATSAPP_WEBHOOK_SECRET') || getEnv('ULTRAMSG_WEBHOOK_SECRET') || getEnv('ULTRAMSG_TOKEN');
+    if (!expectedSecret) {
+      return c.json({ error: 'WhatsApp webhook authentication is not configured' }, 503);
+    }
+    const provided =
+      c.req.header('x-webhook-secret') ||
+      c.req.header('x-ultramsg-token') ||
+      c.req.query('token') ||
+      '';
+    if (!provided || !safeEqual(String(provided).trim(), expectedSecret)) {
+      return c.json({ error: 'Unauthorized webhook request' }, 401);
+    }
+
     try {
       const payload = await c.req.json().catch(() => ({}));
       const data = payload.data || payload;
@@ -449,25 +487,39 @@ export function registerPaymentAndWebhookRoutes(app: Hono) {
       if (!rawFrom || !messageBody) return c.json({ status: 'no_content' });
 
       const localPhone = normalizeLocalPhone(rawFrom.replace(/@.*$/, ''));
-      const reply = await processChatbotMessage(supabase, { message: messageBody, senderPhone: localPhone, language: 'AR' });
+      const reply = await processChatbotMessage(supabase, {
+        message: messageBody,
+        senderPhone: localPhone,
+        allowTrustedPhoneLookup: true,
+        language: 'AR',
+      });
       if (reply) {
         await sendSmsOrWhatsApp({ phone: rawFrom.replace(/@.*$/, ''), message: reply });
       }
       return c.json({ status: 'success', replied: true });
-    } catch (err) {
-      return c.json({ status: 'error', error: (err as Error).message });
+    } catch (_) {
+      return c.json({ status: 'error', error: 'Webhook processing failed' }, 500);
     }
   };
   app.post('/api/whatsapp/webhook', handleWhatsapp);
   app.post('/api/webhook/whatsapp', handleWhatsapp);
 
   app.post('/api/chatbot/message', async c => {
-    const { message, phone, bookingId, language } = await c.req.json().catch(() => ({}));
+    const authHeader = c.req.header('authorization') || '';
+    const resolved = authHeader.startsWith('Bearer ')
+      ? await resolveUserFromToken(supabase, authHeader.slice(7))
+      : null;
+
+    const { message, bookingId, language } = await c.req.json().catch(() => ({}));
     if (!message || typeof message !== 'string') return c.json({ error: 'Message is required' }, 400);
+
+    const authenticatedUserId = resolved?.userRow?.id || null;
     const reply = await processChatbotMessage(supabase, {
       message,
-      senderPhone: phone || '',
-      bookingId: bookingId || '',
+      senderPhone: authenticatedUserId ? (resolved?.userRow?.phone || '') : '',
+      bookingId: authenticatedUserId ? (bookingId || '') : '',
+      authenticatedUserId,
+      allowTrustedPhoneLookup: false,
       language: language || 'AR',
     });
     return c.json({ success: true, reply });

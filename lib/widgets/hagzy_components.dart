@@ -1435,6 +1435,11 @@ class HagzyCourtBlueprintPainter extends CustomPainter {
       oldDelegate.accentColor != accentColor;
 }
 
+const String _kDefaultPublicSiteUrl = String.fromEnvironment(
+  'HAGZY_PUBLIC_URL',
+  defaultValue: 'https://hagzy.shop',
+);
+
 /// Reusable, store-compliant Privacy Policy & Terms of Service sheet accessible
 /// from both Login and Profile (works offline in-app + opens full web URL).
 Future<void> showHagzyLegalSheet(
@@ -1445,13 +1450,10 @@ Future<void> showHagzyLegalSheet(
 }) {
   Future<void> openWebDoc(BuildContext ctx) async {
     final path = isPrivacy ? 'privacy.html' : 'terms.html';
+    final publicBase = _kDefaultPublicSiteUrl.trim().replaceFirst(RegExp(r'/$'), '');
     final Uri uri = kIsWeb
         ? Uri.base.resolve(path)
-        : Uri.parse(
-            (apiBaseUrl != null && apiBaseUrl.trim().isNotEmpty)
-                ? '${apiBaseUrl.trim()}/$path'
-                : 'https://hagzy.app/$path',
-          );
+        : Uri.parse('$publicBase/$path');
     try {
       if (await canLaunchUrl(uri)) {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -1466,8 +1468,8 @@ Future<void> showHagzyLegalSheet(
           content: Text(
             localized(
               arabic,
-              'Visit hagzy.app/$path in your browser for the web version.',
-              'يمكنك زيارة hagzy.app/$path من المتصفح لعرض النسخة الكاملة.',
+              'Visit hagzy.shop/$path in your browser for the web version.',
+              'يمكنك زيارة hagzy.shop/$path من المتصفح لعرض النسخة الكاملة.',
             ),
           ),
         ),

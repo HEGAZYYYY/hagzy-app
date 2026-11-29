@@ -3,8 +3,6 @@
 -- =============================================================================
 -- Safe to run standalone or after 004_supabase_auth_rls_rpc.sql (idempotent).
 
-BEGIN;
-
 -- 1) Per-booking WhatsApp reminder timing & idempotent send timestamp
 ALTER TABLE public.bookings
   ADD COLUMN IF NOT EXISTS reminder_offset_minutes INTEGER NOT NULL DEFAULT 120,
@@ -192,5 +190,3 @@ $$;
 
 REVOKE ALL ON FUNCTION public.rpc_book_slot_atomic(JSONB) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_book_slot_atomic(JSONB) TO service_role;
-
-COMMIT;

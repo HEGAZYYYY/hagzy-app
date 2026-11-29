@@ -1,5 +1,6 @@
 import { Hono } from '@hono/hono';
-import { getEnv } from './_shared/db.ts';
+import { checkRateLimit, getClientIp, resolveUserFromToken } from './_shared/auth.ts';
+import { getEnv, getSupabaseAdmin } from './_shared/db.ts';
 
 export interface GeneratedVenueSpace {
   name: string;
@@ -14,7 +15,7 @@ export interface GeneratedVenueService {
 
 export interface GeneratedVenuePayload {
   name: string;
-  type: 'sports' | 'salon' | 'lounge';
+  type: 'sports' | 'salon' | 'lounge' | 'workspace';
   category: string;
   city: string;
   address: string;
@@ -37,10 +38,13 @@ export function buildFallbackVenueFromTemplate(
   const lower = (prompt + ' ' + categoryHint).toLowerCase();
 
   // 1. Detect Category & Vertical Type
-  let type: 'sports' | 'salon' | 'lounge' = 'sports';
+  let type: 'sports' | 'salon' | 'lounge' | 'workspace' = 'sports';
   let category = 'padel';
 
-  if (/صالون|حلاقة|حلاق|كوافير|تجميل|شعر|salon|barber|grooming|hair/i.test(lower)) {
+  if (/مساحة عمل|ورك سبيس|مذاكرة|مكتب|cowork|workspace|study|meeting/i.test(lower)) {
+    type = 'workspace';
+    category = 'workspace';
+  } else if (/صالون|حلاقة|حلاق|كوافير|تجميل|شعر|salon|barber|grooming|hair/i.test(lower)) {
     type = 'salon';
     category = 'salon';
   } else if (/playstation|بلايستيشن|ps5|ps4|جيمنج|gaming/i.test(lower)) {
@@ -197,7 +201,21 @@ export function buildFallbackVenueFromTemplate(
 }
 
 export function registerAiRoutes(app: Hono): void {
+  const supabase = getSupabaseAdmin();
   app.post('/api/ai/venue-generator', async (c: any) => {
+    const authHeader = c.req.header('authorization') || '';
+    const resolved = authHeader.startsWith('Bearer ')
+      ? await resolveUserFromToken(supabase, authHeader.slice(7))
+      : null;
+    if (!resolved) {
+      return c.json({ error: 'Authentication required to generate venue setup' }, 401);
+    }
+    const actorKey = resolved.userRow?.id || resolved.claims?.email || getClientIp(c);
+    const rate = await checkRateLimit(supabase, `ai_venue_gen:${actorKey}`, 20, 3600);
+    if (!rate.allowed) {
+      return c.json({ error: 'Rate limit exceeded for AI venue generation. Please try again later.' }, 429);
+    }
+
     let body: any = {};
     try {
       body = await c.req.json();
@@ -213,15 +231,15 @@ export function registerAiRoutes(app: Hono): void {
 
     const geminiApiKey = getEnv('GEMINI_API_KEY');
 
-    // 1. If Gemini API Key is available, call Gemini 1.5 Flash
+    // 1. If Gemini API Key is available, call valid Gemini Flash models
     if (geminiApiKey) {
       try {
-        const systemInstruction = `You are Hagzy AI, an expert venue operations generator for the Egyptian booking market (sports, padel, football, salons, grooming, playstation, billiards, entertainment).
+        const systemInstruction = `You are Hagzy AI, an expert venue operations generator for the Egyptian booking market (sports, padel, football, salons, grooming, playstation, billiards, entertainment, coworking workspaces).
 Given the user's text description or photo of a price sheet / board / flyer:
 1. Extract or determine:
    - name: Venue business name.
-   - type: Must be "sports", "salon", or "lounge".
-   - category: e.g. "padel", "football", "salon", "playstation", "billiards".
+   - type: Must be "sports", "salon", "lounge", or "workspace".
+   - category: e.g. "padel", "football", "salon", "playstation", "billiards", "workspace".
    - city: Egyptian city (New Cairo, Maadi, Sheikh Zayed, Nasr City, Alexandria, Tanta, Mansoura, etc.).
    - address: Detailed area or street in Egypt.
    - description: 1-2 sentence compelling marketing description (in ${isArabic ? 'Arabic' : 'English'}).
@@ -253,8 +271,9 @@ Output MUST be strict JSON matching this structure without Markdown backticks.`;
 
         contents.push({ parts });
 
-        const candidateModels = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest'];
+        const candidateModels = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-1.5-flash'];
         let geminiData: any = null;
+        let usedModel = candidateModels[0];
 
         for (const model of candidateModels) {
           try {
@@ -277,6 +296,7 @@ Output MUST be strict JSON matching this structure without Markdown backticks.`;
 
             if (resp.ok) {
               geminiData = await resp.json();
+              usedModel = model;
               break;
             }
           } catch (_) {}
@@ -306,7 +326,7 @@ Output MUST be strict JSON matching this structure without Markdown backticks.`;
 
             return c.json({
               success: true,
-              source: 'gemini-3.5-flash-lite',
+              source: usedModel,
               venue: parsed,
             });
           }

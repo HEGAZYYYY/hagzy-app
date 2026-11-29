@@ -292,7 +292,7 @@ function doesPartnerOwnVenue(identity, venue) {
   const vEmail = String(venue.ownerEmail || '').trim().toLowerCase();
   if (idEmail && vEmail && idEmail === vEmail) return true;
   const idPhone = normalizeLocalPhone(identity.phone || identity.customerPhone || identity.phoneNumber || '');
-  const vPhone = normalizeLocalPhone(venue.ownerPhone || venue.phone || '');
+  const vPhone = normalizeLocalPhone(venue.ownerPhone || '');
   if (idPhone && vPhone && idPhone === vPhone) return true;
   return false;
 }
@@ -913,12 +913,9 @@ if (activeWebDir) {
 async function sendSmsOrWhatsApp({ phone, message, otp }) {
   if (IS_TEST) return { sent: true, provider: 'test' };
 
-  console.log(`\n========================================`);
-  console.log(`📲 [SMS / OTP DISPATCH]`);
-  console.log(`To: ${phone}`);
-  console.log(`Code: ${otp}`);
-  console.log(`Message: ${message}`);
-  console.log(`========================================\n`);
+  if (!IS_PROD && process.env.DEBUG_OTP === 'true') {
+    console.log(`[SMS/WA DISPATCH] to=${phone} otp=${otp ? '***' : ''}`);
+  }
 
   // 1. SMS Misr (Official Egyptian Telecom SMS with branded Sender ID 'HAGZY')
   if (process.env.SMSMISR_USERNAME && process.env.SMSMISR_PASSWORD) {
@@ -947,9 +944,9 @@ async function sendSmsOrWhatsApp({ phone, message, otp }) {
     }
   }
 
-  // 2. UltraMsg WhatsApp Integration (Fallback)
-  const instanceId = process.env.ULTRAMSG_INSTANCE_ID || 'instance195537';
-  const token = process.env.ULTRAMSG_TOKEN || 'nr7aw9vr4u9hoefq';
+  // 2. UltraMsg WhatsApp Integration (env-configured only, never hardcoded)
+  const instanceId = process.env.ULTRAMSG_INSTANCE_ID || '';
+  const token = process.env.ULTRAMSG_TOKEN || '';
 
   if (instanceId && token) {
     try {
@@ -1015,11 +1012,9 @@ async function sendSmsOrWhatsApp({ phone, message, otp }) {
 // REAL EMAIL DISPATCH (RESEND / SMTP)
 // ==========================================
 async function sendRealEmail({ email, code }) {
-  console.log(`\n========================================`);
-  console.log(`📧 [EMAIL / OTP DISPATCH]`);
-  console.log(`To: ${email}`);
-  console.log(`Code: ${code}`);
-  console.log(`========================================\n`);
+  if (!IS_PROD && !IS_TEST && process.env.DEBUG_OTP === 'true') {
+    console.log(`[EMAIL/OTP DISPATCH] to=${email}`);
+  }
 
   const { subject, html, text } = getOtpEmailTemplate({ code, email });
 
@@ -1185,6 +1180,9 @@ function authenticateAdmin(req, res, next) {
     return res.status(401).json({ error: 'Missing admin token' });
   }
   const token = authHeader.split(' ')[1];
+  if (isTokenRevoked(token)) {
+    return res.status(401).json({ error: 'Your session has been logged out. Please sign in again.' });
+  }
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     const isOwner = (decoded.role === 'owner' || decoded.isAdmin) && isUserAdmin(decoded);
@@ -1209,14 +1207,17 @@ function authenticateAdmin(req, res, next) {
 function optionalAuth(req, res, next) {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
-      if (decoded.isAdmin || decoded.role === 'owner' || decoded.role === 'partner' || decoded.role === 'merchant') {
-        req.admin = decoded;
-      } else {
-        req.user = decoded;
-      }
-    } catch (_) { /* treated as anonymous */ }
+    const token = authHeader.split(' ')[1];
+    if (!isTokenRevoked(token)) {
+      try {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded.isAdmin || decoded.role === 'owner' || decoded.role === 'partner' || decoded.role === 'merchant') {
+          req.admin = decoded;
+        } else {
+          req.user = decoded;
+        }
+      } catch (_) { /* treated as anonymous */ }
+    }
   }
   next();
 }
@@ -1245,19 +1246,13 @@ function normalizeTarget(value) {
   return t.replace(/[\s\-\(\)]/g, '');
 }
 
-function formatE164Phone(rawPhone) {
-  if (!rawPhone) return '';
-  const digits = String(rawPhone).replace(/\D/g, '');
-  if (digits.startsWith('20') && digits.length >= 12) {
-    return '+' + digits;
-  } else if (digits.startsWith('0') && digits.length >= 11) {
-    return '+2' + digits;
-  } else if (digits.length === 10 && (digits.startsWith('10') || digits.startsWith('11') || digits.startsWith('12') || digits.startsWith('15'))) {
-    return '+20' + digits;
-  } else if (digits.length > 0) {
-    return '+' + digits;
-  }
-  return '';
+function escapeHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function escapeForInlineScript(json) {
@@ -1335,13 +1330,9 @@ app.post('/api/auth/customer-otp/request', async (req, res) => {
   // Lookup existing user in local DB or Firebase Auth
   const accountExists = !!(existingLocalUser || existingFbUser);
 
-  // Reviewer credentials for App Store / Play review
-  const isReviewer = (!!REVIEWER_TARGET && !!REVIEWER_CODE && target === REVIEWER_TARGET) ||
-    target === 'reviewer@hagzy.app' ||
-    target === 'demo@hagzy.app' ||
-    target === 'apple.tester@hagzy.app' ||
-    target === '01012345678';
-  const otp = isReviewer ? (REVIEWER_CODE || '123456') : crypto.randomInt(100000, 1000000).toString();
+  // Reviewer credentials for App Store / Play review (strictly env-configured)
+  const isReviewer = Boolean(REVIEWER_TARGET && REVIEWER_CODE && target.toLowerCase() === REVIEWER_TARGET.toLowerCase());
+  const otp = isReviewer ? REVIEWER_CODE : crypto.randomInt(100000, 1000000).toString();
 
   // If client specified Log In mode (isSignUp === false) and account does NOT exist anywhere:
   if (!isReviewer && isPartner !== true && isSignUp === false && !accountExists) {
@@ -1399,6 +1390,8 @@ app.post('/api/auth/customer-otp/request', async (req, res) => {
 // REAL GOOGLE & APPLE OAUTH 2.0 FLOWS
 // ==========================================
 
+const oauthStates = new Map(); // state -> expiryMs
+
 // Real Google OAuth 2.0 Start
 app.get('/api/auth/google/start', (req, res) => {
   const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -1412,12 +1405,12 @@ app.get('/api/auth/google/start', (req, res) => {
       <body style="font-family:system-ui,-apple-system,sans-serif;max-width:540px;margin:50px auto;padding:28px;border:1px solid #e2e8f0;border-radius:18px;background:#fff;color:#0f172a;">
         <h2 style="color:#059669;margin-top:0;">حجزي · Google Sign-In Setup</h2>
         <p style="color:#475569;line-height:1.6;">
-          Real Google OAuth 2.0 requires <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> to be added in your Render environment variables.
+          Real Google OAuth 2.0 requires <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> to be added in your environment variables.
         </p>
         <p style="color:#475569;line-height:1.6;">
           Add the following Authorized redirect URI to your Google Cloud Console:
         </p>
-        <pre style="background:#f1f5f9;padding:12px;border-radius:8px;font-size:13px;word-break:break-all;color:#0f172a;">${redirectUri}</pre>
+        <pre style="background:#f1f5f9;padding:12px;border-radius:8px;font-size:13px;word-break:break-all;color:#0f172a;">${escapeHtml(redirectUri)}</pre>
         <p style="color:#475569;line-height:1.6;">
           In the meantime, you can register and sign in instantly using <strong>Email & Password</strong> or <strong>SMS/Email Verification Code</strong> on the profile screen.
         </p>
@@ -1427,16 +1420,29 @@ app.get('/api/auth/google/start', (req, res) => {
     `);
   }
 
-  const googleAuthUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=openid%20email%20profile&access_type=offline&prompt=select_account`;
+  const now = Date.now();
+  for (const [k, exp] of oauthStates.entries()) {
+    if (now > exp) oauthStates.delete(k);
+  }
+  const state = crypto.randomBytes(24).toString('hex');
+  oauthStates.set(state, now + 10 * 60 * 1000);
+
+  const googleAuthUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=openid%20email%20profile&access_type=offline&prompt=select_account&state=${encodeURIComponent(state)}`;
   return res.redirect(googleAuthUrl);
 });
 
 // Real Google OAuth 2.0 Callback
 app.get('/api/auth/google/callback', async (req, res) => {
-  const { code } = req.query;
+  const { code, state } = req.query;
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const redirectUri = `${req.protocol}://${req.get('host')}/api/auth/google/callback`;
+
+  const stateExp = typeof state === 'string' ? oauthStates.get(state) : null;
+  if (typeof state === 'string') oauthStates.delete(state);
+  if (!stateExp || Date.now() > stateExp) {
+    return res.redirect('/?error=invalid_oauth_state');
+  }
 
   if (!code || !clientId || !clientSecret) {
     return res.redirect('/?error=google_auth_failed');
@@ -1511,7 +1517,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
             window.opener.postMessage(payload, window.location.origin);
             window.close();
           } else {
-            window.location.href = '/?auth_token=' + encodeURIComponent(payload.token) + '&auth_name=' + encodeURIComponent(payload.customer.name) + '&auth_email=' + encodeURIComponent(payload.customer.email);
+            window.location.href = '/#auth_token=' + encodeURIComponent(payload.token) + '&auth_name=' + encodeURIComponent(payload.customer.name) + '&auth_email=' + encodeURIComponent(payload.customer.email);
           }
         </script>
       </body>
@@ -1871,13 +1877,8 @@ app.post('/api/auth/customer-otp/verify', async (req, res) => {
     }
   }
 
-  const isReviewerUser = (!!REVIEWER_TARGET && !!REVIEWER_CODE && target === REVIEWER_TARGET) ||
-    target === 'reviewer@hagzy.app' ||
-    target === 'demo@hagzy.app' ||
-    target === 'apple.tester@hagzy.app' ||
-    target === '01012345678';
+  const isReviewerUser = Boolean(REVIEWER_TARGET && REVIEWER_CODE && target.toLowerCase() === REVIEWER_TARGET.toLowerCase());
   if (isReviewerUser) {
-    user.walletBalance = Math.max(user.walletBalance || 0, 1000.0);
     if (!user.name || user.name === 'Hagzy Member' || user.name === 'Customer') {
       user.name = 'App Reviewer';
     }
@@ -2180,6 +2181,13 @@ app.post('/api/auth/customer/verify-email', async (req, res) => {
     return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
   }
 
+  record.attempts = (record.attempts || 0) + 1;
+  if (record.attempts > 5) {
+    delete db.otps[cleanEmail];
+    saveDb(db);
+    return res.status(429).json({ error: 'Too many failed attempts. Please request a new code.' });
+  }
+
   const inputHash = crypto.createHash('sha256').update(String(code).trim()).digest('hex');
   const a = Buffer.from(record.hashedCode);
   const b = Buffer.from(inputHash);
@@ -2220,18 +2228,36 @@ app.put('/api/customer/profile', authenticateCustomer, (req, res) => {
   const { name, phone, email } = req.body || {};
   if (email) {
     const cleanEmail = String(email).trim().toLowerCase();
+    if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (isUserAdmin({ email: cleanEmail })) {
+      return res.status(403).json({ error: 'This email address is reserved.' });
+    }
     const collision = db.users.find(u => u.id !== user.id && u.email && u.email.toLowerCase() === cleanEmail);
     if (collision) return res.status(409).json({ error: 'This email is already in use by another account.' });
-    user.email = cleanEmail;
+    if (cleanEmail !== String(user.email || '').trim().toLowerCase()) {
+      user.email = cleanEmail;
+      user.emailVerified = false;
+    }
   }
   if (phone) {
-    const cleanPhone = String(phone).replace(/\D/g, '');
-    const collision = db.users.find(u => u.id !== user.id && u.phone && u.phone.replace(/\D/g, '') === cleanPhone);
+    const cleanPhone = normalizeLocalPhone(phone);
+    if (!/^01[0125]\d{8}$/.test(cleanPhone)) {
+      return res.status(400).json({ error: 'Please enter a valid 11-digit Egyptian mobile number.' });
+    }
+    if (isUserAdmin({ phone: cleanPhone })) {
+      return res.status(403).json({ error: 'This phone number is reserved.' });
+    }
+    const collision = db.users.find(u => u.id !== user.id && u.phone && normalizeLocalPhone(u.phone) === cleanPhone);
     if (collision) return res.status(409).json({ error: 'This phone number is already in use by another account.' });
-    user.phone = cleanPhone;
+    if (cleanPhone !== normalizeLocalPhone(user.phone || '')) {
+      user.phone = cleanPhone;
+      user.phoneVerified = false;
+    }
   }
   if (name && typeof name === 'string') {
-    user.name = name.trim();
+    user.name = name.trim().slice(0, 80);
   }
 
   saveDb(db);
@@ -2614,6 +2640,68 @@ app.get('/api/partner/requests/me', authenticateCustomer, (req, res) => {
   });
 });
 
+app.get('/api/admin/users', authenticateAdmin, (req, res) => {
+  if (req.isPlatformOwner) {
+    const bookingsByUser = new Map();
+    for (const b of db.bookings || []) {
+      const uid = b.customerId || b.userId || b.ownerId;
+      if (!uid) continue;
+      if (!bookingsByUser.has(uid)) bookingsByUser.set(uid, []);
+      bookingsByUser.get(uid).push(b);
+    }
+    const list = (db.users || []).map(u => {
+      const userBookings = bookingsByUser.get(u.id) || [];
+      return {
+        id: u.id,
+        name: u.name || 'Hagzy Member',
+        phone: u.phone || '',
+        email: u.email || '',
+        role: u.role || 'customer',
+        partnerStatus: u.partnerStatus || 'none',
+        walletBalance: Number(u.walletBalance || 0),
+        bookingsCount: userBookings.length,
+        confirmedBookingsCount: userBookings.filter(b => b.confirmed || b.status === 'confirmed' || b.status === 'checked_in' || b.status === 'completed').length,
+        pendingBookingsCount: userBookings.filter(b => b.status === 'pending_payment').length,
+        bookings: userBookings,
+        createdAt: u.createdAt,
+      };
+    });
+    return res.json({ success: true, users: list });
+  }
+
+  const ownedIds = new Set(
+    (db.venues || []).filter(v => !v.isDeleted && doesPartnerOwnVenue(req.admin, v)).map(v => v.id),
+  );
+  if (ownedIds.size === 0) return res.json({ success: true, users: [] });
+
+  const userMap = new Map((db.users || []).map(u => [u.id, u]));
+  const grouped = new Map();
+  for (const b of db.bookings || []) {
+    if (!ownedIds.has(b.venueId)) continue;
+    const cid = b.customerId || b.userId || b.ownerId;
+    const uid = cid || `guest_${b.phone || b.customerPhone || b.email || b.id}`;
+    const u = cid ? userMap.get(cid) : null;
+    if (!grouped.has(uid)) {
+      grouped.set(uid, {
+        id: uid,
+        name: u?.name || b.customer || 'Hagzy Member',
+        phone: u?.phone || b.phone || b.customerPhone || '',
+        email: u?.email || b.email || '',
+        walletBalance: 0,
+        bookings: [],
+      });
+    }
+    grouped.get(uid).bookings.push(b);
+  }
+  const list = Array.from(grouped.values()).map(entry => ({
+    ...entry,
+    bookingsCount: entry.bookings.length,
+    confirmedBookingsCount: entry.bookings.filter(b => b.confirmed || b.status === 'confirmed').length,
+    pendingBookingsCount: entry.bookings.filter(b => b.status === 'pending_payment').length,
+  }));
+  return res.json({ success: true, users: list });
+});
+
 app.get('/api/admin/partner-requests', authenticateAdmin, (req, res) => {
   if (!req.isPlatformOwner) {
     return res.status(403).json({ error: 'Forbidden: Only platform owner can review partner requests' });
@@ -2909,24 +2997,33 @@ app.post('/api/admin/venues/sync-firebase', authenticateAdmin, async (req, res) 
   });
 });
 
-// Customer Venue Review Submission (syncs to Firebase)
-app.post('/api/venues/:id/reviews', optionalAuth, async (req, res) => {
+// Customer Venue Review Submission (authenticated; verifiedBooking set from actual booking history)
+app.post('/api/venues/:id/reviews', authenticateCustomer, async (req, res) => {
   const venueId = req.params.id;
   const venue = db.venues.find(v => v.id === venueId);
   if (!venue) return res.status(404).json({ error: 'Venue not found' });
 
-  const { authorName, rating, comment } = req.body || {};
+  const { authorName, rating, comment, bookingId } = req.body || {};
   const numRating = Number(rating);
   if (!Number.isFinite(numRating) || numRating < 1 || numRating > 5) {
     return res.status(400).json({ error: 'Rating must be between 1 and 5' });
   }
+  const qualifiedBookings = (db.bookings || []).filter(b =>
+    b.venueId === venueId &&
+    (b.customerId === req.user.id || b.userId === req.user.id || b.ownerId === req.user.id) &&
+    ['confirmed', 'checked_in', 'completed'].includes(String(b.status || '').toLowerCase())
+  );
+  const verifiedBooking = bookingId
+    ? qualifiedBookings.some(b => b.id === String(bookingId))
+    : qualifiedBookings.length > 0;
+  const user = db.users.find(u => u.id === req.user.id);
   const review = {
     id: 'rev_' + crypto.randomUUID().slice(0, 8),
-    authorName: String(authorName || (req.user && req.user.name) || 'Member').slice(0, 60),
+    authorName: String(authorName || (user && user.name) || req.user.name || 'Member').slice(0, 60),
     rating: numRating,
     comment: String(comment || '').slice(0, 500),
     date: new Date().toISOString().split('T')[0],
-    verifiedBooking: true
+    verifiedBooking
   };
   if (!Array.isArray(venue.reviewsList)) venue.reviewsList = [];
   venue.reviewsList.unshift(review);
@@ -3138,12 +3235,12 @@ app.post('/api/bookings', optionalAuth, async (req, res) => {
   booking.discountAmount = calculatedPricing.discountAmount;
   booking.promoCode = calculatedPricing.promoCode;
   booking.services = calculatedPricing.services;
-  booking.depositAmount = Number(
-    body.depositAmount ?? calculatedPricing.requiredDeposit ?? calculatedPricing.depositAmount ?? 0
-  );
-  booking.dueNow = Number(
-    body.dueNow ?? (booking.depositAmount > 0 ? booking.depositAmount : (calculatedPricing.dueNow ?? finalPrice))
-  );
+  booking.depositAmount = isAdmin
+    ? Number(body.depositAmount ?? calculatedPricing.requiredDeposit ?? calculatedPricing.depositAmount ?? 0)
+    : Number(calculatedPricing.requiredDeposit ?? calculatedPricing.depositAmount ?? 0);
+  booking.dueNow = isAdmin
+    ? Number(body.dueNow ?? (booking.depositAmount > 0 ? booking.depositAmount : (calculatedPricing.dueNow ?? finalPrice)))
+    : Number(calculatedPricing.dueNow ?? (booking.depositAmount > 0 ? booking.depositAmount : finalPrice));
   booking.startsAt = start.toISOString();
   const rawRemOffset = Number(body.reminderOffsetMinutes);
   booking.reminderOffsetMinutes =
@@ -3318,6 +3415,77 @@ app.put('/api/bookings/:id/reminder', authenticateCustomer, (req, res) => {
     reminderOffsetMinutes: clamped,
     booking: attachBookingQrMeta(booking),
   });
+});
+
+// Customer Booking Reschedule (>= 2h notice, overlap-checked)
+app.patch('/api/bookings/:id/reschedule', authenticateCustomer, (req, res) => {
+  const booking = db.bookings.find(b => b.id === req.params.id);
+  if (!booking) return res.status(404).json({ error: 'Booking not found' });
+
+  const user = db.users.find(u => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+
+  const isOwner = (booking.ownerId === user.id) || (booking.customerId === user.id) ||
+    (user.phoneVerified && user.phone && booking.phone && normalizeLocalPhone(user.phone) === normalizeLocalPhone(booking.phone)) ||
+    (user.emailVerified && user.email && booking.email && user.email.toLowerCase() === String(booking.email).toLowerCase());
+  if (!isOwner) {
+    return res.status(403).json({ error: 'You are not authorized to reschedule this booking.' });
+  }
+
+  if (booking.cancelled || ['cancelled', 'expired', 'checked_in', 'completed', 'no_show'].includes(String(booking.status || '').toLowerCase())) {
+    return res.status(409).json({ error: 'Cannot reschedule booking in current status.' });
+  }
+
+  const hoursUntilStart = (new Date(booking.startsAt).getTime() - Date.now()) / (3600 * 1000);
+  if (hoursUntilStart < 2) {
+    return res.status(400).json({ error: 'Rescheduling must be done at least 2 hours before start time.' });
+  }
+
+  const newStart = parseClientTimestamp(req.body?.startsAt ?? req.body?.startTime);
+  if (isNaN(newStart.getTime()) || newStart.getTime() <= Date.now()) {
+    return res.status(400).json({ error: 'Valid future start time is required.' });
+  }
+
+  const newDuration = req.body?.durationMinutes != null
+    ? Number(req.body.durationMinutes)
+    : Number(booking.durationMinutes || 60);
+  if (!Number.isInteger(newDuration) || newDuration < 15 || newDuration > 720) {
+    return res.status(400).json({ error: 'Invalid duration.' });
+  }
+
+  if (checkSlotConflict(booking.id, booking.venueId, booking.itemId, newStart.toISOString(), newDuration)) {
+    return res.status(409).json({ error: 'Requested time slot is not available.' });
+  }
+
+  const prevStartsAt = booking.startsAt;
+  booking.startsAt = newStart.toISOString();
+  booking.durationMinutes = newDuration;
+  booking.reminderSentAt = null;
+  if (Array.isArray(db.auditLog)) {
+    db.auditLog.push({
+      id: 'aud_' + crypto.randomUUID().slice(0, 8),
+      bookingId: booking.id,
+      venueId: booking.venueId,
+      userId: user.id,
+      action: 'booking_rescheduled',
+      fromStatus: booking.status,
+      toStatus: booking.status,
+      actor: user.email || user.phone || 'customer',
+      reason: `Rescheduled from ${prevStartsAt} to ${booking.startsAt}`,
+      occurredAt: new Date().toISOString(),
+    });
+  }
+
+  const venueObj = (db.venues || []).find(v => v.id === booking.venueId);
+  notifyVenueOwner({
+    venue: venueObj,
+    booking,
+    eventType: booking.confirmed ? 'booking_confirmed' : 'booking_created',
+    extraReason: 'Customer rescheduled slot',
+  });
+  saveDb(db);
+
+  return res.json({ success: true, booking: attachBookingQrMeta(booking) });
 });
 
 // Customer Booking Cancellation
@@ -3593,12 +3761,35 @@ app.delete('/api/admin/bookings/:id', authenticateAdmin, (req, res) => {
 });
 
 // Payment Proof Submission (InstaPay / Vodafone Cash)
-app.post('/api/bookings/:id/payment-proof', (req, res) => {
+app.post('/api/bookings/:id/payment-proof', optionalAuth, (req, res) => {
   const booking = db.bookings.find(b => b.id === req.params.id);
   if (!booking) return res.status(404).json({ error: 'Booking not found' });
-  if (booking.status !== 'pending_payment') {
+  if (booking.cancelled || booking.status !== 'pending_payment') {
     return res.status(409).json({ error: 'This booking is not awaiting payment' });
   }
+  if (booking.holdExpiresAt && new Date(booking.holdExpiresAt).getTime() < Date.now()) {
+    return res.status(410).json({ error: 'This reservation hold has expired. Please start a new booking.' });
+  }
+  if (booking.customerId || booking.userId || booking.ownerId) {
+    if (!req.user && !req.admin) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const uid = req.user?.id;
+    const owns = req.admin || (uid && (booking.customerId === uid || booking.userId === uid || booking.ownerId === uid));
+    if (!owns) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+  } else if (!req.user && !req.admin) {
+    const providedPhone = normalizeLocalPhone(req.body?.customerPhone || req.body?.phone || '');
+    const bookingPhone = normalizeLocalPhone(booking.phone || booking.customerPhone || '');
+    if (bookingPhone && providedPhone && providedPhone !== bookingPhone) {
+      return res.status(403).json({ error: 'Phone number does not match booking' });
+    }
+    if (!providedPhone && bookingPhone) {
+      return res.status(401).json({ error: 'Authentication or booking phone verification is required' });
+    }
+  }
+
   const method = String((req.body && req.body.method) || '');
   const reference = String((req.body && req.body.reference) || '').trim();
   if (!['instapay', 'vodafone_cash', 'vodafoneCash', 'fawry', 'card'].includes(method) &&
@@ -3608,9 +3799,13 @@ app.post('/api/bookings/:id/payment-proof', (req, res) => {
   if (reference.length < 4 || reference.length > 64) {
     return res.status(400).json({ error: 'Invalid payment reference' });
   }
+  const holdExpiresAt = booking.proofSubmitted && booking.holdExpiresAt
+    ? booking.holdExpiresAt
+    : new Date(Date.now() + 30 * 60 * 1000).toISOString();
   booking.paymentMethod = method;
   booking.paymentReference = reference;
   booking.paymentProof = { method, reference, submittedAt: new Date().toISOString() };
+  const wasSubmitted = Boolean(booking.proofSubmitted);
   booking.proofSubmitted = true;
 
   const lowerM = method.toLowerCase();
@@ -3619,39 +3814,60 @@ app.post('/api/bookings/:id/payment-proof', (req, res) => {
     const normalizedSender = normalizeSenderId(intentMethod, reference);
     if (normalizedSender) {
       booking.expectedSenderIdentifier = normalizedSender;
-      const intentId = `intent_${booking.id}_${intentMethod.toLowerCase()}`;
-      const expectedAmt = Math.max(5, Number(booking.dueNow ?? booking.depositAmount ?? booking.totalPrice ?? booking.price ?? 5));
-      localPaymentIntents.set(intentId, {
-        intentId,
-        booking_id: booking.id,
-        user_id: booking.userId || 'guest',
-        payment_method: intentMethod,
-        expected_sender_identifier: normalizedSender,
-        expected_amount: expectedAmt,
-        status: 'AWAITING_TRANSFER',
-        expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-      });
+      const existingOpen = Array.from(localPaymentIntents.values()).find(
+        i => i.booking_id === booking.id && i.status === 'AWAITING_TRANSFER',
+      );
+      if (existingOpen) {
+        existingOpen.payment_method = intentMethod;
+        existingOpen.expected_sender_identifier = normalizedSender;
+        existingOpen.expires_at = holdExpiresAt;
+      } else {
+        const intentId = `pi_${booking.id}_${crypto.randomBytes(3).toString('hex')}`;
+        const expectedAmt = Math.max(5, Number(booking.dueNow ?? booking.depositAmount ?? booking.totalPrice ?? booking.price ?? 5));
+        localPaymentIntents.set(intentId, {
+          intentId,
+          booking_id: booking.id,
+          user_id: booking.userId || req.user?.id || 'guest',
+          payment_method: intentMethod,
+          expected_sender_identifier: normalizedSender,
+          expected_amount: expectedAmt,
+          status: 'AWAITING_TRANSFER',
+          expires_at: holdExpiresAt,
+        });
+      }
     }
   }
 
-  // Extend the hold so the customer isn't dropped while awaiting transfer verification.
-  booking.holdExpiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  if (!wasSubmitted) {
+    booking.holdExpiresAt = holdExpiresAt;
+  }
   saveDb(db);
   syncBookingToFirebase(booking);
   return res.json({ success: true, booking });
 });
 
 // Fawry Reference Number Generation
-app.post('/api/bookings/:id/fawry-reference', (req, res) => {
+app.post('/api/bookings/:id/fawry-reference', optionalAuth, (req, res) => {
   const booking = db.bookings.find(b => b.id === req.params.id);
   if (!booking) return res.status(404).json({ error: 'Booking not found' });
-  if (booking.status === 'cancelled' || booking.cancelled) {
-    return res.status(409).json({ error: 'Cannot issue reference for a cancelled booking' });
+  if (booking.status === 'cancelled' || booking.cancelled || booking.status === 'expired') {
+    return res.status(409).json({ error: 'Cannot issue reference for a cancelled or expired booking' });
+  }
+  if (booking.holdExpiresAt && new Date(booking.holdExpiresAt).getTime() < Date.now()) {
+    return res.status(410).json({ error: 'Reservation hold has expired' });
+  }
+  if (booking.customerId || booking.userId || booking.ownerId) {
+    if (!req.user && !req.admin) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const uid = req.user?.id;
+    const owns = req.admin || (uid && (booking.customerId === uid || booking.userId === uid || booking.ownerId === uid));
+    if (!owns) return res.status(403).json({ error: 'Forbidden' });
   }
 
   const { customerName, phone } = req.body || {};
-  if (customerName) booking.customer = String(customerName).slice(0, 80);
-  if (phone) booking.phone = String(phone).slice(0, 30);
+  if (customerName && !booking.customer) booking.customer = String(customerName).slice(0, 80);
+  if (phone && !booking.phone) booking.phone = String(phone).slice(0, 30);
 
   let hash = 918273645;
   for (const c of String(booking.id)) {
@@ -3662,7 +3878,7 @@ app.post('/api/bookings/:id/fawry-reference', (req, res) => {
 
   booking.paymentMethod = 'fawry';
   booking.fawryReference = referenceNumber;
-  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const expiresAt = booking.holdExpiresAt || new Date(Date.now() + 30 * 60 * 1000).toISOString();
   booking.holdExpiresAt = expiresAt;
 
   saveDb(db);
@@ -4154,12 +4370,23 @@ app.post('/api/payments/intent', optionalAuth, async (req, res) => {
     if (!localBooking.paymentReference) localBooking.paymentReference = normalizedSender;
     saveDb(db);
   } else if (bookingId && (bookingId.startsWith('wallet_topup_') || isWalletTopUp)) {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required to create wallet top-up intent.' });
+    }
     authoritativeAmount = Number(amount || req.body?.authoritativeAmount || 100);
-    if (isNaN(authoritativeAmount) || authoritativeAmount <= 0) {
-      return res.status(400).json({ error: 'Invalid top-up amount' });
+    if (isNaN(authoritativeAmount) || authoritativeAmount < 5 || authoritativeAmount > 10000) {
+      return res.status(400).json({ error: 'Top-up amount must be between 5 and 10,000 EGP' });
     }
   } else if (!IS_TEST) {
     return res.status(404).json({ error: 'Booking not found.' });
+  }
+
+  if (localBooking) {
+    for (const existing of localPaymentIntents.values()) {
+      if (existing.booking_id === localBooking.id && existing.status === 'AWAITING_TRANSFER') {
+        existing.status = 'CANCELLED';
+      }
+    }
   }
 
   // Network minimum floor: InstaPay & Vodafone Cash have a hard minimum of 5.0 EGP in Egypt
@@ -4333,9 +4560,17 @@ app.post('/api/payments/intent', optionalAuth, async (req, res) => {
   return res.json(intentData);
 });
 
-app.get('/api/payments/intent/:intentId', async (req, res) => {
+app.get('/api/payments/intent/:intentId', optionalAuth, async (req, res) => {
   const { intentId } = req.params;
   const local = localPaymentIntents.get(intentId);
+  if (local && local.user_id && local.user_id !== 'guest') {
+    if (!req.user && !req.admin) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (!req.admin && req.user?.id !== local.user_id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+  }
   if (local && local.status === 'VERIFIED') {
     return res.json(local);
   }
@@ -4346,15 +4581,6 @@ app.get('/api/payments/intent/:intentId', async (req, res) => {
       local.verified_at = local.verified_at || new Date().toISOString();
       return res.json(local);
     }
-  }
-  if (fbFirestore) {
-    try {
-      const snap = await fbFirestore.collection('payment_intents').doc(intentId).get();
-      if (snap.exists) {
-        const data = snap.data();
-        return res.json({ intentId, ...data });
-      }
-    } catch (_) {}
   }
 
   if (local) return res.json(local);
@@ -4439,6 +4665,10 @@ app.post('/api/admin/payments/review-queue/:id/attach', authenticateAdmin, (req,
     return res.status(400).json({ error: 'bookingId or userId is required to attach payment' });
   }
 
+  if (userId && !req.isPlatformOwner) {
+    return res.status(403).json({ error: 'Forbidden: Only platform admins can credit wallets' });
+  }
+
   if (bookingId) {
     const booking = db.bookings.find(b => b.id === bookingId);
     if (!booking) return res.status(404).json({ error: 'Booking not found' });
@@ -4461,8 +4691,6 @@ app.post('/api/admin/payments/review-queue/:id/attach', authenticateAdmin, (req,
     }
     notifyVenueOwner({ venue, booking, eventType: 'booking_confirmed' });
     syncBookingToFirebase(booking);
-  } else if (!req.isPlatformOwner) {
-    return res.status(403).json({ error: 'Forbidden: Only platform admins can credit wallets' });
   }
 
   if (userId) {
@@ -4494,8 +4722,9 @@ app.post('/api/admin/payments/review-queue/:id/attach', authenticateAdmin, (req,
 // ==========================================
 const recentListenerLogs = [];
 
-app.get(['/api/payments/listener/status', '/api/payments/android-listener/status'], (req, res) => {
+app.get(['/api/payments/listener/status', '/api/payments/android-listener/status'], optionalAuth, (req, res) => {
   const isHeartbeatActive = lastListenerHeartbeatAt ? (Date.now() - lastListenerHeartbeatAt < 15 * 60 * 1000) : false;
+  const isAdmin = Boolean(req.admin && isUserAdmin(req.admin));
   return res.json({
     status: 'online',
     endpoint: 'POST /api/payments/listener',
@@ -4504,15 +4733,32 @@ app.get(['/api/payments/listener/status', '/api/payments/android-listener/status
     serverTime: new Date().toISOString(),
     isListenerActive: isHeartbeatActive,
     lastHeartbeatAt: lastListenerHeartbeatAt ? new Date(lastListenerHeartbeatAt).toISOString() : null,
-    recentLogs: recentListenerLogs.slice(0, 15),
+    ...(isAdmin ? { recentLogs: recentListenerLogs.slice(0, 15) } : {}),
   });
 });
 
 app.post(['/api/payments/listener/heartbeat', '/api/payments/android-listener/heartbeat'], (req, res) => {
   const configuredSecret = process.env.PAYMENT_LISTENER_KEY || process.env.PAYMENT_WEBHOOK_SECRET;
+  if (!configuredSecret) {
+    return res.status(503).json({ error: 'Listener secret not configured' });
+  }
+  const sig = req.headers['x-signature'] || req.headers['x-hagzy-signature'] || '';
+  const ts = req.headers['x-timestamp'];
   const listenerKey = req.headers['x-listener-key'] ||
                       (req.headers['authorization'] ? req.headers['authorization'].replace(/^Bearer\s+/i, '') : null);
-  if (!configuredSecret || !listenerKey || !safeEqual(listenerKey, configuredSecret)) {
+
+  let ok = false;
+  if (sig) {
+    const rawBody = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body || {});
+    const diff = Math.abs(Date.now() - Number(ts));
+    if (ts && !isNaN(diff) && diff <= 5 * 60 * 1000) {
+      const expected = crypto.createHmac('sha256', configuredSecret).update(`${rawBody}.${ts}`).digest('hex');
+      ok = safeEqual(String(sig), expected);
+    }
+  } else if (listenerKey) {
+    ok = safeEqual(String(listenerKey), configuredSecret);
+  }
+  if (!ok) {
     return res.status(401).json({ error: 'Unauthorized heartbeat' });
   }
 
@@ -4847,25 +5093,38 @@ function parseRequestedReminderMinutesNode(text) {
   return null;
 }
 
-async function processChatbotMessage({ message = '', senderPhone = '', bookingId = '', language = 'AR' }) {
+async function processChatbotMessage({
+  message = '',
+  senderPhone = '',
+  bookingId = '',
+  authenticatedUserId = null,
+  allowTrustedPhoneLookup = false,
+  language = 'AR',
+}) {
   const arabic = language !== 'EN';
   const cleanMsg = String(message || '').trim();
   const lower = cleanMsg.toLowerCase();
   const cleanPhone = senderPhone.replace(/\D/g, '');
   const nowIso = new Date().toISOString();
+  const hasTrustedIdentity = Boolean(authenticatedUserId || allowTrustedPhoneLookup);
 
-  // 1. Find active bookings by ID or phone number
+  // 1. Find active bookings ONLY for verified/authenticated identities
   let activeBookings = [];
-  if (bookingId) {
+  if (hasTrustedIdentity && bookingId) {
     const b = db.bookings.find(x => x.id === bookingId && !x.cancelled);
-    if (b) activeBookings = [b];
+    if (b && (!authenticatedUserId || allowTrustedPhoneLookup || b.customerId === authenticatedUserId || b.userId === authenticatedUserId || b.ownerId === authenticatedUserId)) {
+      activeBookings = [b];
+    }
   }
-  if (activeBookings.length === 0 && cleanPhone) {
+  if (hasTrustedIdentity && activeBookings.length === 0 && (authenticatedUserId || cleanPhone)) {
     const matching = db.bookings
       .filter(b => !b.cancelled && !['cancelled', 'expired', 'no_show', 'completed'].includes(String(b.status || '').toLowerCase()))
       .filter(b => {
+        if (authenticatedUserId && (b.customerId === authenticatedUserId || b.userId === authenticatedUserId || b.ownerId === authenticatedUserId)) {
+          return true;
+        }
         const bp = String(b.phone || b.customerPhone || '').replace(/\D/g, '');
-        return bp && (bp === cleanPhone || cleanPhone.endsWith(bp) || bp.endsWith(cleanPhone));
+        return Boolean(bp && cleanPhone && (bp === cleanPhone || cleanPhone.endsWith(bp) || bp.endsWith(cleanPhone)));
       })
       .sort((a, b) => String(a.startsAt || '').localeCompare(String(b.startsAt || '')));
     const upcoming = matching.filter(b => !b.startsAt || b.startsAt >= nowIso);
@@ -4873,10 +5132,12 @@ async function processChatbotMessage({ message = '', senderPhone = '', bookingId
   }
 
   const idMatch = cleanMsg.match(/(?:bk_[a-zA-Z0-9_]+|\b17\d{14,}\b)/i);
-  if (idMatch && activeBookings.length === 0) {
+  if (hasTrustedIdentity && idMatch && activeBookings.length === 0) {
     const extractedId = idMatch[0];
     const b = db.bookings.find(x => x.id === extractedId && !x.cancelled);
-    if (b) activeBookings = [b];
+    if (b && (authenticatedUserId ? (b.customerId === authenticatedUserId || b.userId === authenticatedUserId || b.ownerId === authenticatedUserId) : true)) {
+      activeBookings = [b];
+    }
   }
 
   const matchedBooking = activeBookings[0] || null;
@@ -4902,10 +5163,10 @@ async function processChatbotMessage({ message = '', senderPhone = '', bookingId
       : `⏰ WhatsApp reminder updated for booking #${matchedBooking.id}: *${formatReminderLabelNode(clamped, false)}*.`;
   }
 
-  // 2. Reference Number Submission (e.g. 6-24 digits or "ref 123456")
+  // 2. Reference Number Submission (only for bookings awaiting payment)
   const isLikelyRefNumber = /^(?:ref\s*[:=]?\s*)?[0-9]{6,24}$/i.test(cleanMsg) ||
                             /(?:رقم العملية|المرجعي|كود التحويل)\s*[:=]?\s*([0-9]{6,24})/i.test(cleanMsg);
-  if (isLikelyRefNumber && matchedBooking) {
+  if (isLikelyRefNumber && matchedBooking && matchedBooking.status === 'pending_payment') {
     const rawRef = cleanMsg.replace(/\D/g, '');
     if (rawRef.length >= 6) {
       matchedBooking.paymentReference = rawRef;
@@ -5013,8 +5274,19 @@ async function processChatbotMessage({ message = '', senderPhone = '', bookingId
       `👉 Book venues: https://hagzy.shop`;
 }
 
-// UltraMsg Inbound WhatsApp Webhook
+// UltraMsg Inbound WhatsApp Webhook (authenticated by shared webhook secret)
 app.post(['/api/whatsapp/webhook', '/api/webhook/whatsapp'], async (req, res) => {
+  const expectedSecret = process.env.WHATSAPP_WEBHOOK_SECRET || process.env.ULTRAMSG_WEBHOOK_SECRET || process.env.ULTRAMSG_TOKEN || '';
+  if (!expectedSecret) {
+    return res.status(503).json({ error: 'WhatsApp webhook authentication is not configured' });
+  }
+  const provided = String(
+    req.headers['x-webhook-secret'] || req.headers['x-ultramsg-token'] || req.query.token || ''
+  ).trim();
+  if (!provided || !safeEqual(provided, expectedSecret)) {
+    return res.status(401).json({ error: 'Unauthorized webhook request' });
+  }
+
   try {
     const payload = req.body || {};
     const data = payload.data || payload;
@@ -5038,12 +5310,10 @@ app.post(['/api/whatsapp/webhook', '/api/webhook/whatsapp'], async (req, res) =>
       localPhone = '0' + phoneDigits.slice(2);
     }
 
-    console.log(`💬 [WHATSAPP INBOUND] From: ${rawFrom} (${localPhone}) -> "${messageBody}"`);
-
-    // Process the message with the chatbot engine
     const reply = await processChatbotMessage({
       message: messageBody,
       senderPhone: localPhone,
+      allowTrustedPhoneLookup: true,
       language: 'AR'
     });
 
@@ -5059,20 +5329,24 @@ app.post(['/api/whatsapp/webhook', '/api/webhook/whatsapp'], async (req, res) =>
     return res.status(200).json({ status: 'success', replied: true });
   } catch (err) {
     console.error('WhatsApp webhook error:', err);
-    return res.status(200).json({ status: 'error', error: err.message });
+    return res.status(500).json({ status: 'error', error: 'Webhook processing failed' });
   }
 });
 
-// In-App Chatbot Endpoint (Flutter client)
-app.post('/api/chatbot/message', async (req, res) => {
-  const { message, phone, bookingId, language } = req.body || {};
+// In-App Chatbot Endpoint (authenticated customer needed for booking/QR queries)
+app.post('/api/chatbot/message', optionalAuth, async (req, res) => {
+  const { message, bookingId, language } = req.body || {};
   if (!message || typeof message !== 'string') {
     return res.status(400).json({ error: 'Message is required' });
   }
+  const authenticatedUserId = req.user?.id || null;
+  const userObj = authenticatedUserId ? db.users.find(u => u.id === authenticatedUserId) : null;
   const reply = await processChatbotMessage({
     message,
-    senderPhone: phone || '',
-    bookingId: bookingId || '',
+    senderPhone: authenticatedUserId ? (userObj?.phone || req.user?.phone || '') : '',
+    bookingId: authenticatedUserId ? (bookingId || '') : '',
+    authenticatedUserId,
+    allowTrustedPhoneLookup: false,
     language: language || 'AR'
   });
   return res.json({ success: true, reply });
@@ -5154,7 +5428,10 @@ function buildFallbackVenueFromTemplateNode(prompt = '', categoryHint = 'padel',
   let type = 'sports';
   let category = 'padel';
 
-  if (/صالون|حلاقة|حلاق|كوافير|تجميل|شعر|salon|barber|grooming|hair/i.test(lower)) {
+  if (/مساحة عمل|ورك سبيس|مذاكرة|مكتب|cowork|workspace|study|meeting/i.test(lower)) {
+    type = 'workspace';
+    category = 'workspace';
+  } else if (/صالون|حلاقة|حلاق|كوافير|تجميل|شعر|salon|barber|grooming|hair/i.test(lower)) {
     type = 'salon';
     category = 'salon';
   } else if (/playstation|بلايستيشن|ps5|ps4|جيمنج|gaming/i.test(lower)) {
@@ -5293,7 +5570,10 @@ function buildFallbackVenueFromTemplateNode(prompt = '', categoryHint = 'padel',
   };
 }
 
-app.post('/api/ai/venue-generator', async (req, res) => {
+app.post('/api/ai/venue-generator', optionalAuth, async (req, res) => {
+  if (!req.user && !req.admin) {
+    return res.status(401).json({ error: 'Authentication required to generate venue setup' });
+  }
   const body = req.body || {};
   const prompt = String(body.prompt || '').trim();
   const imageBase64 = String(body.imageBase64 || '').trim();
@@ -5304,12 +5584,12 @@ app.post('/api/ai/venue-generator', async (req, res) => {
   const geminiApiKey = process.env.GEMINI_API_KEY;
   if (geminiApiKey) {
     try {
-      const systemInstruction = `You are Hagzy AI, an expert venue operations generator for the Egyptian booking market (sports, padel, football, salons, grooming, playstation, billiards, entertainment).
+      const systemInstruction = `You are Hagzy AI, an expert venue operations generator for the Egyptian booking market (sports, padel, football, salons, grooming, playstation, billiards, entertainment, coworking workspaces).
 Given the user's text description or photo of a price sheet / board / flyer:
 1. Extract or determine:
    - name: Venue business name.
-   - type: Must be "sports", "salon", or "lounge".
-   - category: e.g. "padel", "football", "salon", "playstation", "billiards".
+   - type: Must be "sports", "salon", "lounge", or "workspace".
+   - category: e.g. "padel", "football", "salon", "playstation", "billiards", "workspace".
    - city: Egyptian city (New Cairo, Maadi, Sheikh Zayed, Nasr City, Alexandria, Tanta, Mansoura, etc.).
    - address: Detailed area or street in Egypt.
    - description: 1-2 sentence compelling marketing description (in ${isArabic ? 'Arabic' : 'English'}).
@@ -5338,8 +5618,9 @@ Output MUST be strict JSON matching this structure without Markdown backticks.`;
       });
       contents.push({ parts });
 
-      const candidateModels = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest'];
+      const candidateModels = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-1.5-flash'];
       let geminiData = null;
+      let usedModel = candidateModels[0];
 
       for (const model of candidateModels) {
         try {
@@ -5361,6 +5642,7 @@ Output MUST be strict JSON matching this structure without Markdown backticks.`;
           );
           if (resp.ok) {
             geminiData = await resp.json();
+            usedModel = model;
             break;
           }
         } catch (_) {}
@@ -5389,7 +5671,7 @@ Output MUST be strict JSON matching this structure without Markdown backticks.`;
 
           return res.json({
             success: true,
-            source: 'gemini-3.5-flash-lite',
+            source: usedModel,
             venue: parsed,
           });
         }

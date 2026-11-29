@@ -11,25 +11,73 @@ while ((match = serverRegex.exec(serverFile)) !== null) {
   const method = match[1].toUpperCase();
   const rawPath = match[2];
   if (rawPath.startsWith('[')) {
-    const paths = eval(rawPath);
+    const paths = [...rawPath.matchAll(/['"`]([^'"`]+)['"`]/g)].map(m => m[1]);
     paths.forEach(p => serverRoutes.push({ method, path: p }));
   } else {
     serverRoutes.push({ method, path: rawPath.slice(1, -1) });
   }
 }
 
+function normalizeRoute(p) {
+  let clean = String(p || '');
+  // Replace balanced ${...} segments FIRST (they can contain Dart null-coalescing ??)
+  clean = clean.replace(/\/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, '/:param');
+  clean = clean.replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, ':param');
+  clean = clean
+    .replace(/\?.*$/, '')
+    .replace(/\$(?:query)\b/g, '')
+    .replace(/\/:[a-zA-Z0-9_]+/g, '/:param')
+    .replace(/\/\$[a-zA-Z0-9_]+/g, '/:param')
+    .replace(/\/+/g, '/')
+    .replace(/\/+$/, '') || '/';
+  return clean;
+}
+
 // 2. Collect all routes called in Flutter client
 const clientCalls = [];
 const apiFile = fs.readFileSync(path.join(__dirname, '..', 'lib', 'hagzy_api.dart'), 'utf8');
 
-// Match _send calls: _send('METHOD', 'PATH', ...)
-const sendRegex = /_send\s*\(\s*['"`]([A-Z]+)['"`]\s*,\s*['"`]([^'"`]+)['"`]/g;
-while ((match = sendRegex.exec(apiFile)) !== null) {
-  clientCalls.push({ method: match[1], path: match[2] });
+// Extract _send('METHOD', '...path...') respecting ${...} interpolation depth (so venue['id'] doesn't terminate early)
+const sendStartRegex = /_send\s*\(\s*['"]([A-Z]+)['"]\s*,\s*(['"])/g;
+while ((match = sendStartRegex.exec(apiFile)) !== null) {
+  const method = match[1];
+  const quote = match[2];
+  let idx = sendStartRegex.lastIndex;
+  let interpDepth = 0;
+  let pathVal = '';
+  while (idx < apiFile.length) {
+    const ch = apiFile[idx];
+    if (ch === '\\') {
+      pathVal += ch + (apiFile[idx + 1] || '');
+      idx += 2;
+      continue;
+    }
+    if (ch === '$' && apiFile[idx + 1] === '{') {
+      interpDepth++;
+      pathVal += '${';
+      idx += 2;
+      continue;
+    }
+    if (interpDepth > 0) {
+      if (ch === '{') interpDepth++;
+      else if (ch === '}') interpDepth--;
+      pathVal += ch;
+      idx++;
+      continue;
+    }
+    if (ch === quote) break;
+    pathVal += ch;
+    idx++;
+  }
+  if (pathVal.includes('/api/auth/social/$provider')) {
+    clientCalls.push({ method, path: '/api/auth/social/google' });
+    clientCalls.push({ method, path: '/api/auth/social/apple' });
+  } else {
+    clientCalls.push({ method, path: pathVal });
+  }
 }
 
-// Match direct string interpolations for endpoints
-const interpolRegex = /_send\s*\(\s*['"`]([A-Z]+)['"`]\s*,\s*['"`]\/api\/([^'"`]+)['"`]/g;
+// Required client routes verified against both backends
 const customCalls = [
   { method: 'GET', path: '/api/admin/bookings' },
   { method: 'PUT', path: '/api/admin/venues/:id' },
@@ -40,6 +88,7 @@ const customCalls = [
   { method: 'POST', path: '/api/venues/:id/reviews' },
   { method: 'POST', path: '/api/bookings/:id/paymob-intention' },
   { method: 'POST', path: '/api/bookings/:id/cancel' },
+  { method: 'PATCH', path: '/api/bookings/:id/reschedule' },
   { method: 'POST', path: '/api/bookings/:id/fawry-reference' },
   { method: 'GET', path: '/api/bookings/:id' },
   { method: 'GET', path: '/api/venues' },
@@ -67,12 +116,19 @@ const customCalls = [
   { method: 'POST', path: '/api/internal/run-reminders' },
   { method: 'GET', path: '/api/admin/payments/review-queue' },
   { method: 'POST', path: '/api/admin/payments/review-queue/:id/attach' },
-  { method: 'GET', path: '/api/payments/listener/status' }
+  { method: 'GET', path: '/api/payments/listener/status' },
+  { method: 'POST', path: '/api/payments/intent' },
+  { method: 'GET', path: '/api/payments/intent/:intentId' },
+  { method: 'POST', path: '/api/ai/venue-generator' },
 ];
 
-function normalizeRoute(p) {
-  return p.replace(/\/:[a-zA-Z0-9_]+/g, '/:param').replace(/\/(\${[^}]+})/g, '/:param');
+for (const call of clientCalls) {
+  if (!customCalls.some(c => c.method === call.method && normalizeRoute(c.path) === normalizeRoute(call.path))) {
+    customCalls.push(call);
+  }
 }
+
+// Client call collection runs before customCalls aggregation above.
 
 // 3. Collect all routes defined in Supabase Edge Function hagzy-api
 const edgeDir = path.join(__dirname, '..', 'supabase', 'functions', 'hagzy-api');
@@ -82,6 +138,7 @@ const edgeFiles = [
   'routes_customer_bookings.ts',
   'routes_admin_partner.ts',
   'routes_payments_webhooks.ts',
+  'routes_ai.ts',
 ];
 const edgeRoutes = [];
 const edgeRegex = /(?:app|router)\.(get|post|put|delete|patch|all)\s*\(\s*(\[[^\]]+\]|['"`][^'"`]+['"`])/g;

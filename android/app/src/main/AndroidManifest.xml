@@ -29,15 +29,17 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
 
-            <!-- App Links / Deep Links for Venue Booking URL -->
+            <!-- App Links / Deep Links for Venue, Partner & Lobby Join URLs -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="https"
-                    android:host="hagzy.app"
-                    android:pathPrefix="/venue" />
+                <data android:scheme="https" android:host="hagzy.shop" android:pathPrefix="/venue" />
+                <data android:scheme="https" android:host="www.hagzy.shop" android:pathPrefix="/venue" />
+                <data android:scheme="https" android:host="hagzy.shop" android:pathPrefix="/partner" />
+                <data android:scheme="https" android:host="www.hagzy.shop" android:pathPrefix="/partner" />
+                <data android:scheme="https" android:host="hagzy.shop" android:pathPrefix="/join" />
+                <data android:scheme="https" android:host="www.hagzy.shop" android:pathPrefix="/join" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

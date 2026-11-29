@@ -1,0 +1,12 @@
+{
+  "name": "hagzy-store-release",
+  "displayName": "Hagzy Store Release",
+  "version": "1.0.0",
+  "description": "Release engineering subagent, deployment runbook, and guardrails for building, verifying, signing, and shipping Hagzy (com.hagzy.app) to Apple App Store Connect and Google Play Console.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Run Hagzy release preflight and verify App Store and Google Play readiness",
+    "Bump Hagzy build version and prepare a new release for App Store and Google Play",
+    "Verify signing secrets and trigger the iOS App Store or Google Play CI upload workflow"
+  ]
+}

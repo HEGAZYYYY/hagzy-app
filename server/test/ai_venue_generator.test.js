@@ -6,7 +6,7 @@ const { buildFallbackVenueFromTemplateNode } = require('../index.js');
 const PORT = 5800 + Math.floor(Math.random() * 300);
 const BASE = `http://localhost:${PORT}`;
 
-let proc;
+let proc, authToken;
 const call = (method, url, { token, body, headers } = {}) =>
   fetch(BASE + url, {
     method,
@@ -23,10 +23,11 @@ before(async () => {
     cwd: __dirname + '/..',
     env: {
       ...process.env,
+      NODE_ENV: 'test',
+      JWT_SECRET: 'ai-test-secret',
       PORT: String(PORT),
-      IS_TEST: 'true',
       STORAGE_MODE: 'file',
-      DATA_DIR: require('os').tmpdir() + '/hagzy-ai-venue-test-' + Date.now(),
+      HAGZY_DATA_DIR: require('os').tmpdir() + '/hagzy-ai-venue-test-' + Date.now(),
     },
     stdio: 'ignore',
   });
@@ -35,7 +36,12 @@ before(async () => {
     await new Promise(r => setTimeout(r, 200));
     try {
       const res = await fetch(BASE + '/health');
-      if (res.ok) return;
+      if (res.ok) {
+        const otpRes = await call('POST', '/api/auth/customer-otp/request', { body: { phone: '01012349999' } });
+        const verRes = await call('POST', '/api/auth/customer-otp/verify', { body: { phone: '01012349999', code: otpRes.json.testOtp } });
+        authToken = verRes.json.token;
+        return;
+      }
     } catch (_) {}
   }
   throw new Error(`Server failed to start on port ${PORT}`);
@@ -98,8 +104,14 @@ test('Egyptian Heuristic Fallback - Minimum 5 EGP deposit floor rule', () => {
   assert.ok(venue.depositPercent >= 5);
 });
 
-test('HTTP POST /api/ai/venue-generator endpoint parity', async () => {
+test('HTTP POST /api/ai/venue-generator requires auth and matches parity', async () => {
+  const unauth = await call('POST', '/api/ai/venue-generator', {
+    body: { prompt: 'ملعب بادل' },
+  });
+  assert.equal(unauth.status, 401);
+
   const res = await call('POST', '/api/ai/venue-generator', {
+    token: authToken,
     body: {
       prompt: 'ملعب بادل في التجمع الخامس اسمه نيل بادل، الساعة بـ 400 جنيه وعربون 25% ورقم الكاش 01015325250',
       categoryHint: 'padel',

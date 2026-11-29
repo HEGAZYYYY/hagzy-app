@@ -170,7 +170,7 @@ export function parseIncomingTransferText(rawText: string, metadata: Record<stri
     amount,
     paymentMethod,
     senderIdentifier: senderIdentifier ? normalizeSenderId(paymentMethod, senderIdentifier) : null,
-    providerRef: providerRef || `auto_${Date.now()}`,
+    providerRef: providerRef || '',
     rawText,
   };
 }
@@ -221,7 +221,7 @@ export async function finalizePaymentVerification(
   const redactedRaw = redactRawPaymentText(rawText);
   const eventId = `evt_${Date.now()}_${crypto.randomUUID().slice(0, 5)}`;
 
-  // 1. Idempotency check in DB
+  // 1. Atomic idempotency claim via primary key insert (eliminates SELECT+UPSERT race)
   const eventHash = providerRef && String(providerRef).trim()
     ? await sha256Hex(`REF:${String(providerRef).trim()}`)
     : await sha256Hex([
@@ -231,23 +231,24 @@ export async function finalizePaymentVerification(
       rawText.trim().replace(/\s+/g, ' '),
     ].join('|'));
 
-  const { data: dup } = await supabase
+  const { error: hashInsertErr } = await supabase
     .from('payment_event_hashes')
-    .select('event_hash')
-    .eq('event_hash', eventHash)
-    .maybeSingle();
+    .insert({ event_hash: eventHash });
 
-  if (dup) {
-    return {
-      success: true,
-      duplicate: true,
-      matched: false,
-      eventHash,
-      message: 'Payment notification has already been processed (idempotent)',
-    };
+  if (hashInsertErr) {
+    if (hashInsertErr.code === '23505') {
+      return {
+        success: true,
+        duplicate: true,
+        matched: false,
+        eventHash,
+        message: 'Payment notification has already been processed (idempotent)',
+      };
+    }
+    throw new Error(`Idempotency check failed: ${hashInsertErr.message}`);
   }
 
-  // Record raw incoming payment event
+  // Record raw incoming payment event and link hash
   await supabase.from('payment_events').insert({
     id: eventId,
     payment_method: method,
@@ -258,7 +259,10 @@ export async function finalizePaymentVerification(
     raw_text: redactedRaw,
     received_at: now.toISOString(),
   });
-  await supabase.from('payment_event_hashes').upsert({ event_hash: eventHash, payment_event_id: eventId });
+  await supabase
+    .from('payment_event_hashes')
+    .update({ payment_event_id: eventId })
+    .eq('event_hash', eventHash);
 
   // 2. Stale event check (>24h)
   if (timestamp) {
@@ -297,13 +301,15 @@ export async function finalizePaymentVerification(
     return { success: true, matched: false, status: 'REQUIRES_MANUAL_REVIEW', eventId: revId, requiresReview: true };
   }
 
-  // 4. Fetch open AWAITING_TRANSFER intents
+  // 4. Fetch non-expired open AWAITING_TRANSFER intents
+  const nowIso = now.toISOString();
   let { data: openIntents } = await supabase
     .from('payment_intents')
     .select('*')
     .eq('status', 'AWAITING_TRANSFER')
     .eq('payment_method', method)
-    .eq('expected_sender_identifier', normalizedSender);
+    .eq('expected_sender_identifier', normalizedSender)
+    .gt('expires_at', nowIso);
 
   // Cross-method fallback: customer picked InstaPay on screen but transferred to Vodafone Cash wallet (or vice-versa)
   if (!openIntents || openIntents.length === 0) {
@@ -311,7 +317,8 @@ export async function finalizePaymentVerification(
       .from('payment_intents')
       .select('*')
       .eq('status', 'AWAITING_TRANSFER')
-      .eq('expected_sender_identifier', normalizedSender);
+      .eq('expected_sender_identifier', normalizedSender)
+      .gt('expires_at', nowIso);
     openIntents = crossIntents;
   }
 
@@ -347,144 +354,65 @@ export async function finalizePaymentVerification(
 
   if (matching.length === 1) {
     const intent = matching[0];
-    const excessAmount = Math.max(0, Number((numAmount - Number(intent.expected_amount || 0)).toFixed(2)));
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_finalize_payment_atomic', {
+      p_intent_id: intent.id,
+      p_event_id: eventId,
+      p_actual_amount: numAmount,
+      p_provider_ref: providerRef || '',
+      p_raw_text: redactedRaw,
+      p_actor: 'payment_oracle',
+    });
 
-    await supabase
-      .from('payment_intents')
-      .update({
-        status: 'VERIFIED',
-        verified_at: now.toISOString(),
-        actual_amount: numAmount,
-        excess_amount: excessAmount,
-      })
-      .eq('id', intent.id);
-
-    await supabase
-      .from('payment_events')
-      .update({
-        is_claimed: true,
-        matched_intent_id: intent.id,
-        ...(intent.booking_id ? { booking_id: intent.booking_id } : {}),
-      })
-      .eq('id', eventId);
-
-    if (intent.raw_booking_id?.startsWith('wallet_topup_') && intent.user_id) {
-      await supabase.rpc('rpc_apply_wallet_entry_atomic', {
-        p_entry_id: `led_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
-        p_user_id: intent.user_id,
-        p_booking_id: null,
-        p_amount: numAmount,
-        p_entry_type: 'TOPUP',
-        p_reference_id: intent.id,
-        p_description: `Automated wallet top-up via ${method}`,
-        p_actor: 'payment_oracle',
-      });
-      return { success: true, matched: true, walletTopUp: true, amount: numAmount, excessAmount };
+    if (rpcErr || !rpcRes) {
+      throw new Error(rpcErr?.message || 'Atomic payment finalization failed');
     }
 
-    if (intent.booking_id) {
+    if (rpcRes.requiresReview) {
+      return {
+        success: true,
+        matched: false,
+        requiresReview: true,
+        status: rpcRes.status,
+        eventId: rpcRes.reviewId,
+        message: 'Payment routed to manual review queue.',
+      };
+    }
+
+    const excessAmount = Number(rpcRes.excessAmount || 0);
+    if (rpcRes.walletTopUp) {
+      return {
+        success: true,
+        matched: true,
+        walletTopUp: true,
+        amount: numAmount,
+        excessAmount,
+        walletBalance: rpcRes.walletBalance,
+      };
+    }
+
+    if (rpcRes.matched && rpcRes.bookingId) {
       const { data: b } = await supabase
         .from('bookings')
         .select('*')
-        .eq('id', intent.booking_id)
+        .eq('id', rpcRes.bookingId)
         .maybeSingle();
 
-      if (b) {
-        const bEnds = new Date(new Date(b.starts_at).getTime() + Number(b.duration_minutes || 60) * 60000).toISOString();
-        const { data: conflicts } = await supabase
-          .from('bookings')
-          .select('id, status, confirmed, expires_at')
-          .eq('venue_id', b.venue_id)
-          .eq('cancelled', false)
-          .neq('id', b.id)
-          .not('status', 'in', '("cancelled","expired","no_show")')
-          .lt('starts_at', bEnds)
-          .gt('ends_at', b.starts_at);
-
-        const activeConflict = (conflicts || []).some(c =>
-          c.status === 'confirmed' || c.confirmed || !c.expires_at || new Date(c.expires_at).getTime() > Date.now(),
-        );
-
-        if (activeConflict) {
-          const revId = `rev_conflict_${Date.now()}`;
-          await supabase.from('payment_review_queue').insert({
-            id: revId,
-            intent_id: intent.id,
-            booking_id: b.id,
-            payment_method: method,
-            sender_identifier: normalizedSender,
-            amount: numAmount,
-            provider_ref: providerRef || '',
-            raw_text: redactedRaw,
-            status: 'SLOT_CONFLICT',
-            reason: 'Booking slot is already booked by another confirmed reservation.',
-            received_at: now.toISOString(),
-          });
-          return {
-            success: true,
-            matched: false,
-            requiresReview: true,
-            status: 'SLOT_CONFLICT',
-            message: 'Slot conflict: booking slot was taken by another reservation. Sent to review queue.',
-          };
-        }
-
-        await supabase
-          .from('bookings')
-          .update({
-            status: 'confirmed',
-            confirmed: true,
-            due_now: 0,
-            actual_paid_amount: numAmount,
-            excess_amount: excessAmount,
-            payment_method: method,
-            payment_reference: providerRef || '',
-            confirmed_at: now.toISOString(),
-            expires_at: null,
-          })
-          .eq('id', b.id);
-
-        await supabase.from('audit_log').insert({
-          id: `aud_${Date.now()}_${crypto.randomUUID().slice(0, 5)}`,
-          booking_id: b.id,
-          venue_id: b.venue_id,
-          user_id: b.customer_id,
-          action: 'booking_confirmed',
-          from_status: b.status,
-          to_status: 'confirmed',
-          actor: 'payment_oracle',
-          reason: 'Automated exact payment match',
-        });
-
-        if (excessAmount > 0 && b.customer_id) {
-          await supabase.rpc('rpc_apply_wallet_entry_atomic', {
-            p_entry_id: `led_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
-            p_user_id: b.customer_id,
-            p_booking_id: b.id,
-            p_amount: excessAmount,
-            p_entry_type: 'EXCESS_PAYMENT',
-            p_reference_id: intent.id,
-            p_description: `Excess transfer credited to wallet for booking ${b.id}`,
-            p_actor: 'payment_oracle',
-          });
-        }
-
+      if (b && !rpcRes.alreadyConfirmed) {
         if (b.customer_phone) {
           await sendSmsOrWhatsApp({
             phone: b.customer_phone,
             message: `✅ تم استلام التحويل وتأكيد حجزك في حجزي بنجاح! رقم الحجز: ${b.id}.`,
           });
         }
-
         const venueObj = b.venue_id ? await loadFullVenueWithUnits(supabase, b.venue_id) : null;
         await notifyVenueOwner(supabase, {
           venue: venueObj,
-          booking: { ...b, status: 'confirmed', confirmed: true, actual_paid_amount: numAmount },
+          booking: b,
           eventType: 'booking_confirmed',
         });
-
-        return { success: true, matched: true, bookingId: b.id, amount: numAmount, excessAmount };
       }
+
+      return { success: true, matched: true, bookingId: rpcRes.bookingId, amount: numAmount, excessAmount };
     }
   }
 

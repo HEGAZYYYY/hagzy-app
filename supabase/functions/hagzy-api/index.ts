@@ -52,7 +52,7 @@ function createRoutes(): Hono {
       bookingsCount: bookingsCount ?? 0,
       configured: {
         database: true,
-        jwt: Boolean(getEnv('JWT_SECRET') || getEnv('SUPABASE_SERVICE_ROLE_KEY')),
+        jwt: Boolean(getEnv('JWT_SECRET')),
         adminEmail: Boolean(getEnv('ADMIN_EMAIL')),
         payments: Boolean(getEnv('PAYMENT_WEBHOOK_SECRET') || getEnv('PAYMENT_LISTENER_KEY')),
       },
@@ -77,9 +77,6 @@ app.use(
       if (!origin) return '*';
       if (allowedOrigins.includes(origin)) return origin;
       if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return origin;
-      if (origin.endsWith('.onrender.com') || origin.endsWith('.pages.dev') || origin.endsWith('.vercel.app')) {
-        return origin;
-      }
       return '';
     },
     allowHeaders: [
@@ -105,7 +102,7 @@ app.route('/hagzy-api', apiRoutes);
 
 app.onError((err, c) => {
   console.error('Edge function error:', err);
-  return c.json({ error: err.message || 'Internal server error' }, 500);
+  return c.json({ error: 'Internal server error' }, 500);
 });
 
 Deno.serve(app.fetch);

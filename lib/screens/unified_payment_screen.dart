@@ -1,13 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../hagzy_api.dart';
+import '../models/models.dart' show isReviewerModeAllowed;
 import '../theme/hagzy_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../core/models/models_v2.dart';
@@ -35,6 +34,8 @@ class PaymentIntentData {
     required this.expiresAt,
     this.verifiedAt,
     this.matchedEventId,
+    this.receiverIpa,
+    this.receiverWallet,
   });
 
   factory PaymentIntentData.fromJson(Map<String, dynamic> json) {
@@ -72,6 +73,12 @@ class PaymentIntentData {
       verified = DateTime.tryParse(json['verified_at']);
     }
 
+    final rawIpa = (json['receiverIpa'] ?? json['receiver_ipa'])?.toString().trim();
+    final rawWallet =
+        (json['receiverWallet'] ?? json['receiver_wallet'] ?? json['walletNumber'])
+            ?.toString()
+            .trim();
+
     return PaymentIntentData(
       intentId: json['intentId'] ?? json['intent_id'] ?? '',
       status: status,
@@ -80,6 +87,8 @@ class PaymentIntentData {
       expiresAt: expires,
       verifiedAt: verified,
       matchedEventId: json['matchedEventId'] ?? json['matched_event_id'],
+      receiverIpa: (rawIpa != null && rawIpa.isNotEmpty) ? rawIpa : null,
+      receiverWallet: (rawWallet != null && rawWallet.isNotEmpty) ? rawWallet : null,
     );
   }
 
@@ -90,6 +99,8 @@ class PaymentIntentData {
   final DateTime expiresAt;
   final DateTime? verifiedAt;
   final String? matchedEventId;
+  final String? receiverIpa;
+  final String? receiverWallet;
 }
 
 class UnifiedPaymentScreen extends StatefulWidget {
@@ -103,6 +114,7 @@ class UnifiedPaymentScreen extends StatefulWidget {
     this.receiverWallet = '01041570557',
     this.prefilledSenderPhone = '',
     this.authToken,
+    this.api,
     this.onPaymentVerified,
     this.onManualProofSubmitted,
     this.venueName,
@@ -120,6 +132,7 @@ class UnifiedPaymentScreen extends StatefulWidget {
   final String receiverWallet;
   final String prefilledSenderPhone;
   final String? authToken;
+  final HagzyApi? api;
   final VoidCallback? onPaymentVerified;
   final void Function(String method, String reference)? onManualProofSubmitted;
   final String? venueName;
@@ -145,7 +158,21 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
   final _formKey = GlobalKey<FormState>();
 
   bool _isCreatingIntent = false;
+  bool _isPollingIntent = false;
   String? _errorMessage;
+  HagzyApi? _ownedApi;
+
+  HagzyApi get _api => widget.api ?? (_ownedApi ??= HagzyApi());
+
+  String _effectiveReceiverIpa(PaymentIntentData intent) =>
+      (intent.receiverIpa != null && intent.receiverIpa!.isNotEmpty)
+          ? intent.receiverIpa!
+          : widget.receiverIpa;
+
+  String _effectiveReceiverWallet(PaymentIntentData intent) =>
+      (intent.receiverWallet != null && intent.receiverWallet!.isNotEmpty)
+          ? intent.receiverWallet!
+          : widget.receiverWallet;
 
   PaymentIntentData? _activeIntent;
   StreamController<PaymentIntentData>? _intentStreamController;
@@ -185,6 +212,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
     _pollingTimer?.cancel();
     _countdownTimer?.cancel();
     _intentStreamController?.close();
+    _ownedApi?.close();
     _verifiedAnimController.dispose();
     _instaPayController.dispose();
     _walletController.dispose();
@@ -249,59 +277,50 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
     }
 
     try {
-      final apiUrl = resolveDefaultApiUrl();
-      final url = Uri.parse('$apiUrl/api/payments/intent');
+      final data = await _api.createPaymentIntent(
+        bookingId: widget.bookingId,
+        paymentMethod: methodStr,
+        senderIdentifier: senderId,
+        amount: effectivePayableAmount,
+        isTopUp: _isTopUp,
+        token: widget.authToken,
+      );
+      if (!mounted) return;
+      final intentPayload = data['intent'] is Map
+          ? <String, dynamic>{
+              ...Map<String, dynamic>.from(data['intent'] as Map),
+              if (data['receiverIpa'] != null) 'receiverIpa': data['receiverIpa'],
+              if (data['receiverWallet'] != null)
+                'receiverWallet': data['receiverWallet'],
+            }
+          : data;
+      final intent = PaymentIntentData.fromJson(intentPayload);
 
-      final headers = {
-        'Content-Type': 'application/json',
-        if (widget.authToken != null) 'Authorization': 'Bearer ${widget.authToken}',
-      };
-
-      final body = jsonEncode({
-        'bookingId': widget.bookingId,
-        'paymentMethod': methodStr,
-        'senderIdentifier': senderId,
-        'amount': effectivePayableAmount,
-        'isWalletTopUp': _isTopUp,
+      setState(() {
+        _activeIntent = intent;
+        _isCreatingIntent = false;
+        _remainingTime = intent.expiresAt.difference(DateTime.now());
+        if (_remainingTime.isNegative) {
+          _remainingTime = const Duration(minutes: 15);
+        }
       });
 
-      final response = await http
-          .post(url, headers: headers, body: body)
-          .timeout(const Duration(seconds: 12));
+      _startIntentStreamAndTimers(intent);
 
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final intent = PaymentIntentData.fromJson(data);
-
-        setState(() {
-          _activeIntent = intent;
-          _isCreatingIntent = false;
-          _remainingTime = intent.expiresAt.difference(DateTime.now());
-          if (_remainingTime.isNegative) {
-            _remainingTime = const Duration(minutes: 15);
-          }
-        });
-
-        _startIntentStreamAndTimers(intent);
-
-        if (intent.status == PaymentIntentStatus.verified) {
-          _handleVerifiedTransition();
-        }
-      } else {
-        String errText = _localized(
-            'Failed to initiate payment session', 'فشل في بدء عملية الدفع');
-        try {
-          final errBody = jsonDecode(response.body);
-          if (errBody is Map) {
-            errText = errBody['message'] ?? errBody['error'] ?? errText;
-          }
-        } catch (_) {}
-        setState(() {
-          _isCreatingIntent = false;
-          _errorMessage = errText;
-        });
+      if (intent.status == PaymentIntentStatus.verified) {
+        _handleVerifiedTransition();
       }
-    } catch (e) {
+    } on HagzyApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isCreatingIntent = false;
+        _errorMessage = e.message.isNotEmpty
+            ? e.message
+            : _localized(
+                'Failed to initiate payment session', 'فشل في بدء عملية الدفع');
+      });
+    } catch (_) {
+      if (!mounted) return;
       setState(() {
         _isCreatingIntent = false;
         _errorMessage = _localized(
@@ -322,24 +341,30 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
 
     // Countdown timer (updates UI every second)
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) {
+      if (!mounted || _activeIntent == null) {
         timer.cancel();
         return;
       }
       final diff = _activeIntent!.expiresAt.difference(DateTime.now());
       if (diff.isNegative) {
         timer.cancel();
+        final expiredIntent = PaymentIntentData(
+          intentId: _activeIntent!.intentId,
+          status: PaymentIntentStatus.expired,
+          expectedAmount: _activeIntent!.expectedAmount,
+          expectedSenderIdentifier: _activeIntent!.expectedSenderIdentifier,
+          expiresAt: _activeIntent!.expiresAt,
+          receiverIpa: _activeIntent!.receiverIpa,
+          receiverWallet: _activeIntent!.receiverWallet,
+        );
         setState(() {
           _remainingTime = Duration.zero;
-          _activeIntent = PaymentIntentData(
-            intentId: _activeIntent!.intentId,
-            status: PaymentIntentStatus.expired,
-            expectedAmount: _activeIntent!.expectedAmount,
-            expectedSenderIdentifier: _activeIntent!.expectedSenderIdentifier,
-            expiresAt: _activeIntent!.expiresAt,
-          );
+          _activeIntent = expiredIntent;
         });
-        _intentStreamController?.add(_activeIntent!);
+        final ctrl = _intentStreamController;
+        if (ctrl != null && !ctrl.isClosed) {
+          ctrl.add(expiredIntent);
+        }
       } else {
         setState(() {
           _remainingTime = diff;
@@ -353,28 +378,43 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
         timer.cancel();
         return;
       }
+      if (_isPollingIntent) return;
+      _isPollingIntent = true;
 
       try {
-        final apiUrl = resolveDefaultApiUrl();
-        final url = Uri.parse('$apiUrl/api/payments/intent/${_activeIntent!.intentId}');
-        final res = await http.get(url).timeout(const Duration(seconds: 4));
+        final data = await _api.getPaymentIntent(
+          _activeIntent!.intentId,
+          token: widget.authToken,
+        );
+        if (!mounted || _activeIntent == null) return;
+        final intentPayload = data['intent'] is Map
+            ? <String, dynamic>{
+                ...Map<String, dynamic>.from(data['intent'] as Map),
+                if (data['receiverIpa'] != null)
+                  'receiverIpa': data['receiverIpa'],
+                if (data['receiverWallet'] != null)
+                  'receiverWallet': data['receiverWallet'],
+              }
+            : data;
+        final updated = PaymentIntentData.fromJson(intentPayload);
+        if (updated.status != _activeIntent!.status) {
+          setState(() {
+            _activeIntent = updated;
+          });
+          final ctrl = _intentStreamController;
+          if (ctrl != null && !ctrl.isClosed) {
+            ctrl.add(updated);
+          }
 
-        if (res.statusCode == 200) {
-          final data = jsonDecode(res.body) as Map<String, dynamic>;
-          final updated = PaymentIntentData.fromJson(data);
-          if (updated.status != _activeIntent!.status) {
-            setState(() {
-              _activeIntent = updated;
-            });
-            _intentStreamController?.add(updated);
-
-            if (updated.status == PaymentIntentStatus.verified) {
-              timer.cancel();
-              _handleVerifiedTransition();
-            }
+          if (updated.status == PaymentIntentStatus.verified) {
+            timer.cancel();
+            _handleVerifiedTransition();
           }
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        _isPollingIntent = false;
+      }
     });
   }
 
@@ -399,22 +439,25 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(successMsg),
-        backgroundColor: kGreen,
+        backgroundColor: kSnackBarBg,
         duration: const Duration(seconds: 2),
       ),
     );
   }
 
-  Future<void> _dialVodafoneUssd(String wallet, int amount) async {
-    final uri = Uri.parse('tel:*9*7*$wallet*$amount%23');
+  Future<void> _dialVodafoneUssd(String wallet, double amount) async {
+    final formattedAmount = amount == amount.roundToDouble()
+        ? amount.round().toString()
+        : amount.toStringAsFixed(2);
+    final uri = Uri.parse('tel:*9*7*$wallet*$formattedAmount%23');
     try {
       if (await canLaunchUrl(uri)) {
         await launchUrl(uri);
       } else {
-        _copyToClipboard('*9*7*$wallet*$amount#', _localized('USSD dial code copied!', 'تم نسخ كود التحويل!'));
+        _copyToClipboard('*9*7*$wallet*$formattedAmount#', _localized('USSD dial code copied!', 'تم نسخ كود التحويل!'));
       }
     } catch (_) {
-      _copyToClipboard('*9*7*$wallet*$amount#', _localized('USSD dial code copied!', 'تم نسخ كود التحويل!'));
+      _copyToClipboard('*9*7*$wallet*$formattedAmount#', _localized('USSD dial code copied!', 'تم نسخ كود التحويل!'));
     }
   }
 
@@ -445,7 +488,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
           children: [
             Row(
               children: [
-                Icon(Icons.edit_rounded, color: kGreen, size: 22),
+                Icon(Icons.edit_rounded, color: kAccentSurface, size: 22),
                 const SizedBox(width: 8),
                 Text(
                   _localized('Edit Transfer Sender Details', 'تعديل بيانات الحساب المحول منه'),
@@ -494,8 +537,8 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                   }
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: kGreen,
-                  foregroundColor: Colors.white,
+                  backgroundColor: kAccentSurface,
+                  foregroundColor: kAccentOnSurface,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
                 child: Text(
@@ -504,29 +547,10 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                 ),
               ),
             ),
-            if (widget.totalBookingValue != null && !_isTopUp) ...[
-              const SizedBox(height: 14),
-              ContrastAnchoredCheckoutCard(
-                booking: HagzyBooking(
-                  id: widget.bookingId,
-                  unitId: 'unit',
-                  venueId: 'venue',
-                  hostUserId: 'user',
-                  startTime: DateTime.now(),
-                  endTime: DateTime.now().add(const Duration(hours: 1)),
-                  headcount: widget.headcount,
-                  totalPriceEgp: widget.totalBookingValue!,
-                  depositRequiredEgp: effectivePayableAmount,
-                  createdAt: DateTime.now(),
-                  venueName: widget.venueName,
-                ),
-                isArabic: widget.arabic,
-              ),
-            ],
           ],
         ),
       ),
-    );
+    ).whenComplete(controller.dispose);
   }
 
   bool _instaPayCopied = false;
@@ -855,7 +879,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Text(
-                            _localized('Submit Reference', 'تأكيد وإرسال المرجع'),
+                            _localized('Create Payment Request', 'إنشاء طلب الدفع'),
                             style: const TextStyle(
                               fontSize: 15.5,
                               fontWeight: FontWeight.w800,
@@ -1408,7 +1432,9 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                             ),
                             const SizedBox(height: 2),
                             SelectableText(
-                              isInsta ? widget.receiverIpa : widget.receiverWallet,
+                              isInsta
+                                  ? _effectiveReceiverIpa(intent)
+                                  : _effectiveReceiverWallet(intent),
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w900,
@@ -1420,10 +1446,12 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                       ),
                       IconButton(
                         icon: const Icon(Icons.copy_rounded, size: 20),
-                        color: kGreen,
+                        color: kSignal,
                         tooltip: 'Copy',
                         onPressed: () => _copyToClipboard(
-                          isInsta ? widget.receiverIpa : widget.receiverWallet,
+                          isInsta
+                              ? _effectiveReceiverIpa(intent)
+                              : _effectiveReceiverWallet(intent),
                           _localized('Address copied!', 'تم نسخ الحساب!'),
                         ),
                       ),
@@ -1445,7 +1473,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w900,
-                        color: kGreen,
+                        color: kSuccess,
                       ),
                     ),
                   ],
@@ -1459,8 +1487,8 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                     height: 46,
                     child: OutlinedButton.icon(
                       onPressed: () => _dialVodafoneUssd(
-                        widget.receiverWallet,
-                        intent.expectedAmount.toInt(),
+                        _effectiveReceiverWallet(intent),
+                        intent.expectedAmount,
                       ),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: const Color(0xFFE11D48),
@@ -1570,9 +1598,10 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
               ),
             ),
           ),
-          if (intent.expectedSenderIdentifier.contains('reviewer') ||
-              intent.expectedSenderIdentifier == '01012345678' ||
-              kDebugMode) ...[
+          if ((kDebugMode || isReviewerModeAllowed) &&
+              (intent.expectedSenderIdentifier.contains('reviewer') ||
+                  intent.expectedSenderIdentifier == '01012345678' ||
+                  kDebugMode)) ...[
             const SizedBox(height: 8),
             SizedBox(
               width: double.infinity,

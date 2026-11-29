@@ -56,10 +56,92 @@ export function safeEqual(a: unknown, b: unknown): boolean {
 
 export function getJwtSecret(): string {
   const explicit = getEnv('JWT_SECRET');
-  if (explicit) return explicit;
-  const serviceKey = getEnv('SUPABASE_SERVICE_ROLE_KEY');
-  if (!serviceKey) throw new Error('JWT_SECRET is not configured');
-  return `hagzy_derived_${serviceKey}`;
+  if (!explicit) throw new Error('JWT_SECRET is not configured');
+  return explicit;
+}
+
+export function getClientIp(c: any): string {
+  const forwarded = String(
+    c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '',
+  )
+    .split(',')[0]
+    .trim();
+  return forwarded || 'unknown';
+}
+
+export async function checkRateLimit(
+  supabase: SupabaseClient,
+  key: string,
+  maxAttempts = 10,
+  windowSeconds = 900,
+): Promise<{ allowed: boolean; remaining: number; retryAfterSeconds: number }> {
+  const { data, error } = await supabase.rpc('rpc_check_rate_limit', {
+    p_key: key,
+    p_max_attempts: maxAttempts,
+    p_window_seconds: windowSeconds,
+  });
+  if (error || !data) {
+    console.warn('[rateLimit] RPC error:', error?.message || 'empty response');
+    return { allowed: true, remaining: maxAttempts, retryAfterSeconds: windowSeconds };
+  }
+  return {
+    allowed: Boolean(data.allowed),
+    remaining: Number(data.remaining ?? 0),
+    retryAfterSeconds: Number(data.retryAfterSeconds ?? windowSeconds),
+  };
+}
+
+export async function findUserByIdentity(
+  supabase: SupabaseClient,
+  {
+    id = '',
+    authUserId = '',
+    googleId = '',
+    appleUserId = '',
+    email = '',
+    phone = '',
+  }: {
+    id?: string;
+    authUserId?: string;
+    googleId?: string;
+    appleUserId?: string;
+    email?: string;
+    phone?: string;
+  },
+): Promise<Record<string, any> | null> {
+  if (id) {
+    const { data } = await supabase.from('users').select('*').eq('id', id).maybeSingle();
+    if (data) return data;
+  }
+  if (authUserId) {
+    const { data } = await supabase.from('users').select('*').eq('auth_user_id', authUserId).maybeSingle();
+    if (data) return data;
+  }
+  if (googleId) {
+    const { data } = await supabase.from('users').select('*').eq('google_id', googleId).maybeSingle();
+    if (data) return data;
+  }
+  if (appleUserId) {
+    const { data } = await supabase.from('users').select('*').eq('apple_user_id', appleUserId).maybeSingle();
+    if (data) return data;
+  }
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (cleanEmail) {
+    const { data } = await supabase.from('users').select('*').ilike('email', cleanEmail).limit(1).maybeSingle();
+    if (data) return data;
+  }
+  const normPhone = normalizeLocalPhone(phone);
+  if (normPhone) {
+    const tail = normPhone.slice(-10);
+    const { data: candidates } = await supabase
+      .from('users')
+      .select('*')
+      .ilike('phone', `%${tail}`)
+      .limit(20);
+    const matched = (candidates || []).find(u => normalizeLocalPhone(u.phone) === normPhone);
+    if (matched) return matched;
+  }
+  return null;
 }
 
 export async function computeBookingQrSig(bookingId: string, venueId: string): Promise<string> {
@@ -174,9 +256,49 @@ export function doesPartnerOwnVenue(identity: Record<string, any> | null, venue:
   const vEmail = String(venue.owner_email || venue.ownerEmail || '').trim().toLowerCase();
   if (idEmail && vEmail && idEmail === vEmail) return true;
   const idPhone = normalizeLocalPhone(identity.phone || identity.customerPhone || identity.phoneNumber || '');
-  const vPhone = normalizeLocalPhone(venue.owner_phone || venue.ownerPhone || venue.phone || '');
+  const vPhone = normalizeLocalPhone(venue.owner_phone || venue.ownerPhone || '');
   if (idPhone && vPhone && idPhone === vPhone) return true;
   return false;
+}
+
+async function queryCandidateOwnedVenues(supabase: SupabaseClient, identity: Record<string, any>) {
+  const queries: Promise<{ data: any[] | null }>[] = [];
+  if (identity.id) {
+    queries.push(
+      supabase
+        .from('venues')
+        .select('id, owner_id, owner_email, owner_phone, is_deleted')
+        .eq('is_deleted', false)
+        .eq('owner_id', identity.id),
+    );
+  }
+  const idEmail = String(identity.email || '').trim().toLowerCase();
+  if (idEmail) {
+    queries.push(
+      supabase
+        .from('venues')
+        .select('id, owner_id, owner_email, owner_phone, is_deleted')
+        .eq('is_deleted', false)
+        .ilike('owner_email', idEmail),
+    );
+  }
+  const idPhone = normalizeLocalPhone(identity.phone || identity.customerPhone || identity.phoneNumber || '');
+  if (idPhone) {
+    queries.push(
+      supabase
+        .from('venues')
+        .select('id, owner_id, owner_email, owner_phone, is_deleted')
+        .eq('is_deleted', false)
+        .ilike('owner_phone', `%${idPhone.slice(-10)}`),
+    );
+  }
+  if (queries.length === 0) return [];
+  const results = await Promise.all(queries);
+  const byId = new Map<string, any>();
+  for (const res of results) {
+    for (const v of res.data || []) byId.set(v.id, v);
+  }
+  return Array.from(byId.values()).filter(v => doesPartnerOwnVenue(identity, v));
 }
 
 export async function buildPartnerAuthMeta(
@@ -184,13 +306,8 @@ export async function buildPartnerAuthMeta(
   user: Record<string, any>,
 ) {
   const isOwner = isUserAdmin(user);
-  const { data: venues } = await supabase
-    .from('venues')
-    .select('id, owner_id, owner_email, owner_phone, phone, is_deleted')
-    .eq('is_deleted', false);
-
   const ownedVenues = !isOwner
-    ? (venues || []).filter(v => doesPartnerOwnVenue(user, v))
+    ? await queryCandidateOwnedVenues(supabase, user)
     : [];
 
   const isPartner = !isOwner && Boolean(
@@ -234,28 +351,45 @@ export async function claimPartnerVenues(supabase: SupabaseClient, user: Record<
     : '';
   if (!verifiedEmail && !verifiedPhone) return false;
 
-  const { data: venues } = await supabase
-    .from('venues')
-    .select('id, owner_id, owner_email, owner_phone, is_deleted')
-    .eq('is_deleted', false);
+  const queries: Promise<{ data: any[] | null }>[] = [];
+  if (verifiedEmail) {
+    queries.push(
+      supabase
+        .from('venues')
+        .select('id, owner_id, owner_email, owner_phone, is_deleted')
+        .eq('is_deleted', false)
+        .ilike('owner_email', verifiedEmail),
+    );
+  }
+  if (verifiedPhone) {
+    queries.push(
+      supabase
+        .from('venues')
+        .select('id, owner_id, owner_email, owner_phone, is_deleted')
+        .eq('is_deleted', false)
+        .ilike('owner_phone', `%${verifiedPhone.slice(-10)}`),
+    );
+  }
+  const results = await Promise.all(queries);
+  const candidates = new Map<string, any>();
+  for (const r of results) {
+    for (const v of r.data || []) candidates.set(v.id, v);
+  }
 
   let claimed = false;
-  for (const v of venues || []) {
-    const byId = v.owner_id === user.id;
+  for (const v of candidates.values()) {
     const byEmail = verifiedEmail && String(v.owner_email || '').trim().toLowerCase() === verifiedEmail;
     const byPhone = verifiedPhone && normalizeLocalPhone(v.owner_phone) === verifiedPhone;
-    if (byId || byEmail || byPhone) {
-      if (v.owner_id !== user.id) {
-        await supabase
-          .from('venues')
-          .update({
-            owner_id: user.id,
-            ...(verifiedEmail && !v.owner_email ? { owner_email: verifiedEmail } : {}),
-            ...(verifiedPhone && !v.owner_phone ? { owner_phone: verifiedPhone } : {}),
-          })
-          .eq('id', v.id);
-        claimed = true;
-      }
+    if ((byEmail || byPhone) && v.owner_id !== user.id) {
+      await supabase
+        .from('venues')
+        .update({
+          owner_id: user.id,
+          ...(verifiedEmail && !v.owner_email ? { owner_email: verifiedEmail } : {}),
+          ...(verifiedPhone && !v.owner_phone ? { owner_phone: verifiedPhone } : {}),
+        })
+        .eq('id', v.id);
+      claimed = true;
     }
   }
   return claimed;
@@ -277,15 +411,18 @@ export async function claimCustomerBookings(supabase: SupabaseClient, user: Reco
       .ilike('customer_email', userEmail);
   }
   if (userPhone) {
+    const tail = userPhone.slice(-10);
     const { data: candidates } = await supabase
       .from('bookings')
       .select('id, customer_phone')
       .is('customer_id', null)
-      .neq('customer_phone', '');
-    for (const b of candidates || []) {
-      if (normalizeLocalPhone(b.customer_phone) === userPhone) {
-        await supabase.from('bookings').update({ customer_id: user.id }).eq('id', b.id);
-      }
+      .ilike('customer_phone', `%${tail}`)
+      .limit(100);
+    const matchedIds = (candidates || [])
+      .filter(b => normalizeLocalPhone(b.customer_phone) === userPhone)
+      .map(b => b.id);
+    if (matchedIds.length > 0) {
+      await supabase.from('bookings').update({ customer_id: user.id }).in('id', matchedIds);
     }
   }
 }
@@ -300,6 +437,14 @@ export async function ensureSupabaseAuthUser(
   if (!cleanEmail && !formattedPhone) return null;
 
   try {
+    const existingLocal = await findUserByIdentity(supabase, {
+      email: cleanEmail,
+      phone: formattedPhone,
+    });
+    if (existingLocal?.auth_user_id) {
+      return existingLocal.auth_user_id;
+    }
+
     const { data, error } = await supabase.auth.admin.createUser({
       ...(cleanEmail ? { email: cleanEmail, email_confirm: true } : {}),
       ...(formattedPhone ? { phone: formattedPhone, phone_confirm: true } : {}),
@@ -309,13 +454,18 @@ export async function ensureSupabaseAuthUser(
       return data.user.id;
     }
 
-    // Lookup existing auth user if already registered in auth.users
-    const { data: listData } = await supabase.auth.admin.listUsers({ perPage: 1000 });
-    const match = (listData?.users || []).find(au =>
-      (cleanEmail && (au.email || '').toLowerCase() === cleanEmail) ||
-      (formattedPhone && (au.phone || '').replace(/\D/g, '') === formattedPhone.replace(/\D/g, '')),
-    );
-    return match?.id || null;
+    // Lookup existing auth user across pages if already registered in auth.users
+    for (let page = 1; page <= 10; page++) {
+      const { data: listData } = await supabase.auth.admin.listUsers({ page, perPage: 200 });
+      const batch = listData?.users || [];
+      const match = batch.find(au =>
+        (cleanEmail && (au.email || '').toLowerCase() === cleanEmail) ||
+        (formattedPhone && (au.phone || '').replace(/\D/g, '') === formattedPhone.replace(/\D/g, '')),
+      );
+      if (match?.id) return match.id;
+      if (batch.length < 200) break;
+    }
+    return null;
   } catch (e) {
     console.warn('Supabase Auth sync notice:', (e as Error).message);
     return null;
@@ -433,11 +583,13 @@ export async function resolveUserFromToken(
 }
 
 export async function verifyGoogleIdToken(idToken: string) {
+  const configuredCid = getEnv('GOOGLE_CLIENT_ID');
+  if (!configuredCid) throw new Error('GOOGLE_CLIENT_ID is not configured');
+  const allowedAudiences = configuredCid.split(',').map(s => s.trim()).filter(Boolean);
   const resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
   if (!resp.ok) throw new Error('Invalid Google ID token');
   const payload = await resp.json();
-  const configuredCid = getEnv('GOOGLE_CLIENT_ID');
-  if (configuredCid && payload.aud !== configuredCid && payload.azp !== configuredCid) {
+  if (!allowedAudiences.includes(payload.aud) && !allowedAudiences.includes(payload.azp)) {
     throw new Error('Google token audience mismatch');
   }
   if (!payload.email) throw new Error('Google account email missing');
@@ -446,7 +598,9 @@ export async function verifyGoogleIdToken(idToken: string) {
 
 let appleKeysCache: { keys: any[] | null; fetchedAt: number } = { keys: null, fetchedAt: 0 };
 export async function verifyAppleIdentityToken(identityToken: string) {
-  const audience = getEnv('APPLE_CLIENT_ID');
+  const rawAudience = getEnv('APPLE_CLIENT_ID');
+  if (!rawAudience) throw new Error('APPLE_CLIENT_ID is not configured');
+  const allowedAudiences = rawAudience.split(',').map(s => s.trim()).filter(Boolean);
   const parts = String(identityToken).split('.');
   if (parts.length !== 3) throw new Error('Malformed Apple identity token');
   const [h, p, s] = parts;
@@ -478,7 +632,7 @@ export async function verifyAppleIdentityToken(identityToken: string) {
 
   const claims = JSON.parse(decoder.decode(fromBase64Url(p)));
   if (claims.iss !== 'https://appleid.apple.com') throw new Error('Bad issuer');
-  if (audience && claims.aud !== audience) throw new Error('Bad audience');
+  if (!allowedAudiences.includes(claims.aud)) throw new Error('Bad audience');
   if (!claims.exp || claims.exp * 1000 < Date.now()) throw new Error('Token expired');
   return claims;
 }

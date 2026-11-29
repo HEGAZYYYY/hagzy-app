@@ -167,7 +167,7 @@ class HagzyBooking {
   }
 
   /// Deep link URL for WhatsApp sharing
-  String get deepLinkUrl => 'https://hagzy.app/join/$id';
+  String get deepLinkUrl => 'https://hagzy.shop/join/$id';
 
   /// Generates pre-filled viral WhatsApp message with slot details & split
   String buildWhatsAppShareMessage({String? customVenueName}) {

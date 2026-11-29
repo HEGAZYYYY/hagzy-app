@@ -61,6 +61,8 @@ export async function processChatbotMessage(
     message: string;
     senderPhone?: string;
     bookingId?: string;
+    authenticatedUserId?: string | null;
+    allowTrustedPhoneLookup?: boolean;
     language?: string;
   },
 ): Promise<string> {
@@ -69,44 +71,60 @@ export async function processChatbotMessage(
   const lower = cleanMsg.toLowerCase();
   const cleanPhone = senderPhone.replace(/\D/g, '');
   const nowIso = new Date().toISOString();
+  const hasTrustedIdentity = Boolean(authenticatedUserId || allowTrustedPhoneLookup);
 
   let activeBookings: Record<string, any>[] = [];
-  if (bookingId) {
-    const { data } = await supabase
+  if (hasTrustedIdentity && bookingId) {
+    let q = supabase
       .from('bookings')
       .select('*')
       .eq('id', bookingId)
-      .eq('cancelled', false)
-      .maybeSingle();
+      .eq('cancelled', false);
+    if (authenticatedUserId && !allowTrustedPhoneLookup) {
+      q = q.eq('customer_id', authenticatedUserId);
+    }
+    const { data } = await q.maybeSingle();
     if (data) activeBookings = [data];
   }
 
-  if (activeBookings.length === 0 && cleanPhone) {
-    const norm = normalizeLocalPhone(cleanPhone);
-    const { data: candidates } = await supabase
+  if (hasTrustedIdentity && activeBookings.length === 0 && (authenticatedUserId || cleanPhone)) {
+    const norm = cleanPhone ? normalizeLocalPhone(cleanPhone) : '';
+    let q = supabase
       .from('bookings')
       .select('*')
       .eq('cancelled', false)
       .not('status', 'in', '("cancelled","expired","no_show","completed")')
       .order('starts_at', { ascending: true })
       .limit(100);
+    if (authenticatedUserId) {
+      q = q.eq('customer_id', authenticatedUserId);
+    } else if (norm) {
+      q = q.ilike('customer_phone', `%${norm.slice(-10)}`);
+    }
+    const { data: candidates } = await q;
     const matching = (candidates || []).filter(b => {
+      if (authenticatedUserId && b.customer_id === authenticatedUserId) return true;
       const bp = normalizeLocalPhone(b.customer_phone);
-      return bp && (bp === norm || cleanPhone.endsWith(bp));
+      return Boolean(bp && norm && (bp === norm || cleanPhone.endsWith(bp)));
     });
     const upcoming = matching.filter(b => !b.ends_at || b.ends_at >= nowIso || b.starts_at >= nowIso);
     activeBookings = (upcoming.length > 0 ? upcoming : matching).slice(0, 5);
   }
 
   const idMatch = cleanMsg.match(/(?:bk_[a-zA-Z0-9_]+|\b17\d{14,}\b)/i);
-  if (idMatch && activeBookings.length === 0) {
-    const { data } = await supabase
+  if (hasTrustedIdentity && idMatch && activeBookings.length === 0) {
+    let q = supabase
       .from('bookings')
       .select('*')
       .eq('id', idMatch[0])
-      .eq('cancelled', false)
-      .maybeSingle();
-    if (data) activeBookings = [data];
+      .eq('cancelled', false);
+    if (authenticatedUserId && !allowTrustedPhoneLookup) {
+      q = q.eq('customer_id', authenticatedUserId);
+    }
+    const { data } = await q.maybeSingle();
+    if (data && (authenticatedUserId ? data.customer_id === authenticatedUserId : normalizeLocalPhone(data.customer_phone) === normalizeLocalPhone(cleanPhone))) {
+      activeBookings = [data];
+    }
   }
 
   const matchedBooking = activeBookings[0] || null;
@@ -141,7 +159,7 @@ export async function processChatbotMessage(
   const isLikelyRefNumber =
     /^(?:ref\s*[:=]?\s*)?[0-9]{6,24}$/i.test(cleanMsg) ||
     /(?:رقم العملية|المرجعي|كود التحويل)\s*[:=]?\s*([0-9]{6,24})/i.test(cleanMsg);
-  if (isLikelyRefNumber && matchedBooking) {
+  if (isLikelyRefNumber && matchedBooking && matchedBooking.status === 'pending_payment') {
     const rawRef = cleanMsg.replace(/\D/g, '');
     if (rawRef.length >= 6) {
       await supabase
@@ -155,11 +173,11 @@ export async function processChatbotMessage(
   }
 
   if (lower.includes('pay') || lower.includes('deposit') || lower.includes('دفع') || lower.includes('عربون') || lower.includes('انستاباي') || lower.includes('فودافون')) {
-    const insta = venue?.extra?.instaPayAddress || 'hagzy@instapay';
-    const vf = venue?.extra?.vodafoneCashNumber || getEnv('ADMIN_PHONE', '01041570557');
+    const insta = venue?.extra?.instaPayAddress || getEnv('INSTAPAY_HANDLE', 'hagzy@instapay');
+    const vf = venue?.extra?.vodafoneCashNumber || getEnv('ADMIN_PHONE', '01015325250');
     return arabic
-      ? `💳 طرق دفع العربون المتاحة في حجزي:\n١. فوري باي: كود 78890\n٢. إنستاباي: ${insta}\n٣. فودافون كاش: ${vf}\n\n💡 أرسل رقم العملية هنا بعد التحويل لتأكيد حجزك.`
-      : `💳 Deposit Payment Options:\n1. FawryPay: 78890\n2. InstaPay: ${insta}\n3. Vodafone Cash: ${vf}\n\n💡 Reply with your transaction reference number after transferring.`;
+      ? `💳 طرق دفع العربون المتاحة في حجزي:\n١. إنستاباي: ${insta}\n٢. محفظة إلكترونية (فودافون كاش وغيرها): ${vf}\n\n💡 أرسل رقم العملية هنا بعد التحويل أو عبر التطبيق لتأكيد حجزك.`
+      : `💳 Deposit Payment Options:\n1. InstaPay: ${insta}\n2. Mobile Wallet (Vodafone Cash): ${vf}\n\n💡 Reply with your transaction reference number after transferring.`;
   }
 
   if (lower.includes('status') || lower.includes('booking') || lower.includes('حجز') || lower.includes('حجزي') || lower.includes('حالة') || idMatch) {

@@ -14,10 +14,10 @@ void main() {
 
   test('kSnackBarBg provides high-contrast dark background in both light and dark mode', () {
     kDarkMode.value = false;
-    expect(kSnackBarBg, const Color(0xFF0F172A));
+    expect(kSnackBarBg, const Color(0xFF171614));
 
     kDarkMode.value = true;
-    expect(kSnackBarBg, const Color(0xFF1F352D));
+    expect(kSnackBarBg, const Color(0xFF24211E));
   });
 
   testWidgets('New Booking Alerts card renders dark theme with visible contrast in dark mode',

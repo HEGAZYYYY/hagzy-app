@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
@@ -17,6 +18,10 @@ Venue venueFromHagzyVenue(HagzyVenue v) {
       v.categories.contains('billiards') ||
       v.categories.contains('entertainment')) {
     type = VenueType.lounge;
+  } else if (v.categories.contains('workspace') ||
+      v.categories.contains('coworking') ||
+      v.categories.contains('study')) {
+    type = VenueType.workspace;
   }
 
   return Venue(
@@ -127,8 +132,9 @@ class _AdminManageWorkspaceState extends State<AdminManageWorkspace> {
   Widget build(BuildContext context) {
     final pendingCount =
         widget.bookings.where((b) => b.isPendingPayment).length;
-    final confirmedCount =
-        widget.bookings.where((b) => !b.cancelled && !b.isPendingPayment).length;
+    final confirmedCount = widget.bookings
+        .where((b) => !b.cancelled && !b.isBlocked && b.isConfirmed)
+        .length;
     return Column(
       children: [
         Padding(
@@ -729,6 +735,7 @@ class _ManageTabState extends State<ManageTab> {
                                 context,
                                 hagzyPageRoute(
                                   builder: (ctx) => QrStandeeGenerator(
+                                    isArabic: isArabicMode,
                                     venue: HagzyVenue(
                                       id: venue.id,
                                       ownerId: venue.ownerPhone.isNotEmpty
@@ -739,6 +746,20 @@ class _ManageTabState extends State<ManageTab> {
                                       categories: [venue.type.name],
                                       createdAt: DateTime.now(),
                                     ),
+                                    onPrintOrShare: () {
+                                      final url = resolveVenueBookingUrl(venue.id);
+                                      Clipboard.setData(ClipboardData(text: url));
+                                      ScaffoldMessenger.of(ctx).showSnackBar(
+                                        SnackBar(
+                                          behavior: SnackBarBehavior.floating,
+                                          backgroundColor: kSnackBarBg,
+                                          content: Text(_t(
+                                            'Booking link copied for printing or sharing: $url',
+                                            'تم نسخ رابط الحجز للطباعة أو المشاركة: $url',
+                                          )),
+                                        ),
+                                      );
+                                    },
                                   ),
                                 ),
                               );
@@ -1477,11 +1498,11 @@ class _PosTabState extends State<PosTab> {
               final isDark =
                   Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
               return Card(
-                color: isDark ? const Color(0xFF132A22) : const Color(0xFFF0FDF4),
+                color: isDark ? kPanelElevated : const Color(0xFFF0FDF4),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
                   side: BorderSide(
-                    color: isDark ? const Color(0xFF1F352D) : const Color(0xFFBBF7D0),
+                    color: isDark ? kBorder : const Color(0xFFBBF7D0),
                   ),
                 ),
                 child: Padding(
@@ -1914,7 +1935,7 @@ class _PosTabState extends State<PosTab> {
   }
 }
 
-class AnalyticsTab extends StatelessWidget {
+class AnalyticsTab extends StatefulWidget {
   const AnalyticsTab({
     super.key,
     required this.venues,
@@ -1925,7 +1946,16 @@ class AnalyticsTab extends StatelessWidget {
   final List<Booking> bookings;
 
   @override
+  State<AnalyticsTab> createState() => _AnalyticsTabState();
+}
+
+class _AnalyticsTabState extends State<AnalyticsTab> {
+  bool _dismissedLossBanner = false;
+
+  @override
   Widget build(BuildContext context) {
+    final venues = widget.venues;
+    final bookings = widget.bookings;
     final isWide =
         MediaQuery.sizeOf(context).width >= HagzyTokens.breakpointTablet;
     final arabic = isArabicMode;
@@ -2027,9 +2057,10 @@ class AnalyticsTab extends StatelessWidget {
             );
           },
         ),
-        if (cancelledOrExpired.isNotEmpty) ...[
+        if (cancelledOrExpired.isNotEmpty && !_dismissedLossBanner) ...[
           const SizedBox(height: 16),
           MerchantLossAversionBanner(
+            isArabic: arabic,
             estimatedLostRevenueEgp: realLostRevenue,
             noShowCount: cancelledOrExpired.length,
             onUpgradePro: () {
@@ -2044,11 +2075,7 @@ class AnalyticsTab extends StatelessWidget {
               );
             },
             onDismissAbsorbLosses: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(_t('Notice dismissed.', 'تم إخفاء التنبيه.')),
-                ),
-              );
+              setState(() => _dismissedLossBanner = true);
             },
           ),
         ],
@@ -2551,6 +2578,8 @@ class _UsersCrmTabState extends State<UsersCrmTab> {
   String _filter = 'all'; // 'all' | 'pending' | 'vip'
   final Set<String> _expandedUserIds = {};
   List<Map<String, dynamic>> _supabaseUsers = [];
+  bool _loading = false;
+  String? _loadError;
 
   @override
   void initState() {
@@ -2561,16 +2590,27 @@ class _UsersCrmTabState extends State<UsersCrmTab> {
   Future<void> _refreshUsers() async {
     final loader = widget.onLoadUsers;
     if (loader == null) return;
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
       final users = await loader();
       if (!mounted) return;
       setState(() {
+        _loading = false;
         _supabaseUsers = users;
         if (_expandedUserIds.isEmpty && users.isNotEmpty) {
           _expandedUserIds.add(users.first['id']?.toString() ?? '');
         }
       });
-    } catch (_) {}
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = friendlyError(e, arabic: isArabicMode);
+      });
+    }
   }
 
   static String _buildCleanId(String name, String email, String phone) {
@@ -2629,11 +2669,28 @@ class _UsersCrmTabState extends State<UsersCrmTab> {
       );
     }
 
-    // 2. Merge live bookings from widget.bookings so local/new bookings are always reflected
+    // 2. Merge live bookings from widget.bookings, matching server profiles by
+    // normalized email or Egyptian phone number before creating fallback keys.
+    _CrmUserEntry? findMatchingEntry(Booking b) {
+      final emailKey = b.email.trim().toLowerCase();
+      final phoneKey = normalizeEgyptPhone(b.phone);
+      for (final entry in byId.values) {
+        if (emailKey.isNotEmpty &&
+            entry.email.trim().toLowerCase() == emailKey) {
+          return entry;
+        }
+        if (phoneKey.isNotEmpty &&
+            normalizeEgyptPhone(entry.phone) == phoneKey) {
+          return entry;
+        }
+      }
+      return null;
+    }
+
     for (final b in widget.bookings) {
       if (b.isBlocked) continue;
       final uid = _buildCleanId(b.customer, b.email, b.phone);
-      final existing = byId[uid];
+      final existing = findMatchingEntry(b) ?? byId[uid];
       if (existing != null) {
         if (existing.phone.isEmpty && b.phone.isNotEmpty) existing.phone = b.phone;
         if (existing.email.isEmpty && b.email.isNotEmpty) existing.email = b.email;
@@ -2746,11 +2803,43 @@ class _UsersCrmTabState extends State<UsersCrmTab> {
           ],
         ),
         const SizedBox(height: 14),
+        if (_loading) const LinearProgressIndicator(minHeight: 2),
+        if (_loadError != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: kError.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: kError.withValues(alpha: 0.3)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.error_outline_rounded, size: 18, color: kError),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _loadError!,
+                    style: TextStyle(color: kError, fontSize: 12.5),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _refreshUsers,
+                  child: Text(_t('Retry', 'إعادة المحاولة')),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         if (filtered.isEmpty)
-          const EmptyCard(
+          EmptyCard(
             icon: Icons.person_search_rounded,
-            title: 'No matching users found',
-            body: 'Try clearing your search or filter to view all registered customers.',
+            title: _t('No matching users found', 'لا يوجد عملاء مطابقون'),
+            body: _t(
+              'Try clearing your search or filter to view all registered customers.',
+              'جرّب مسح البحث أو تغيير الفلتر لعرض جميع العملاء.',
+            ),
           ),
         ...filtered.map((user) {
           final isExpanded = _expandedUserIds.contains(user.id);
@@ -2957,16 +3046,16 @@ class _UsersCrmTabState extends State<UsersCrmTab> {
                                   ? kGreen
                                   : const Color(0xFFD97706));
                           final statusLabel = b.cancelled
-                              ? 'Cancelled'
+                              ? _t('Cancelled', 'ملغي')
                               : (b.isConfirmed
-                                  ? 'Confirmed'
-                                  : 'Pending Deposit');
+                                  ? _t('Confirmed', 'مؤكد')
+                                  : _t('Pending Deposit', 'بانتظار العربون'));
 
                           return Container(
                             margin: const EdgeInsets.only(bottom: 8),
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF111B17) : kPanel,
+                              color: isDark ? kPanelElevated : kPanel,
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(color: kBorder),
                             ),

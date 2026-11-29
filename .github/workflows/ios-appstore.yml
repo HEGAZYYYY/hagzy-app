@@ -133,7 +133,7 @@ jobs:
             <key>provisioningProfiles</key>
             <dict>
               <key>com.hagzy.app</key>
-              <string>${PROFILE_NAME}</string>
+              <string>${PROFILE_UUID}</string>
             </dict>
             <key>stripSwiftSymbols</key>
             <true/>
@@ -167,17 +167,25 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          # Scope manual App Store signing exclusively to the Runner target via Release.xcconfig
+          # so CocoaPods/SPM resource bundles are not forced to accept a provisioning profile.
+          # Override [sdk=iphoneos*] so project-level "iPhone Developer" does not conflict.
+          printf '\n' >> ios/Flutter/Release.xcconfig
+          cat <<EOF >> ios/Flutter/Release.xcconfig
+          CODE_SIGN_STYLE = Manual
+          DEVELOPMENT_TEAM = ${APPLE_TEAM_ID}
+          CODE_SIGN_IDENTITY = Apple Distribution
+          CODE_SIGN_IDENTITY[sdk=iphoneos*] = Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER = ${PROFILE_UUID}
+          EOF
+
           xcodebuild \
             -workspace ios/Runner.xcworkspace \
             -scheme Runner \
             -configuration Release \
             -sdk iphoneos \
             -archivePath build/ios/archive/Runner.xcarchive \
-            archive \
-            CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            "CODE_SIGN_IDENTITY=Apple Distribution" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
+            archive
 
           xcodebuild \
             -exportArchive \
@@ -226,6 +234,7 @@ jobs:
           rm -rf "$HOME/.appstoreconnect/private_keys"
           rm -f "$RUNNER_TEMP/dist_cert.p12" "$RUNNER_TEMP/appstore.mobileprovision" "$RUNNER_TEMP/profile.plist"
           rm -f ios/ExportOptions.plist
+          git checkout -- ios/Flutter/Release.xcconfig || true
           if [ -n "${KEYCHAIN_PATH:-}" ] && [ -f "$KEYCHAIN_PATH" ]; then
             security delete-keychain "$KEYCHAIN_PATH" || true
           fi

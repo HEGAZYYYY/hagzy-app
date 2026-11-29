@@ -128,11 +128,12 @@ class MerchantLossAversionBanner extends StatelessWidget {
                 onPressed: onDismissAbsorbLosses,
                 style: TextButton.styleFrom(
                   foregroundColor: isDark
-                      ? Colors.white.withValues(alpha: 0.7)
+                      ? Colors.white.withValues(alpha: 0.78)
                       : const Color(0xFF991B1B),
+                  minimumSize: const Size(44, 44),
                 ),
                 child: Text(
-                  isArabic ? 'سأتحمل الخسائر بنفسي' : 'I\'ll absorb the losses',
+                  isArabic ? 'تجاهل الآن' : 'Dismiss for now',
                   style: const TextStyle(
                       fontSize: 12.5, fontWeight: FontWeight.w600),
                 ),

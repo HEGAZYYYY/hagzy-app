@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -122,10 +121,9 @@ Future<T?> showHagzyDialog<T>({
         child: child,
         builder: (context, inner) {
           final t = anim.value.clamp(0.0, 1.0);
-          final blurSigma = 6.0 * t;
           final scale = isReversing ? (0.96 + 0.04 * t) : (0.94 + 0.06 * t);
           final dy = isReversing ? 0.0 : (12.0 * (1.0 - t));
-          final content = Opacity(
+          return Opacity(
             opacity: t,
             child: Transform.translate(
               offset: Offset(0, dy),
@@ -134,21 +132,6 @@ Future<T?> showHagzyDialog<T>({
                 child: inner,
               ),
             ),
-          );
-          if (blurSigma <= 0.05) return content;
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: BackdropFilter(
-                    filter:
-                        ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-                    child: const ColoredBox(color: Colors.transparent),
-                  ),
-                ),
-              ),
-              content,
-            ],
           );
         },
       );

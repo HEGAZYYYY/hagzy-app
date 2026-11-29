@@ -110,8 +110,7 @@ class _BookTabState extends State<BookTab> {
       _area = widget.currentArea!;
     }
     if (widget.initialVenueId != null &&
-        (widget.initialVenueId != oldWidget.initialVenueId ||
-            _venueId != widget.initialVenueId)) {
+        widget.initialVenueId != oldWidget.initialVenueId) {
       final targetVenue = widget.venues
           .where((v) => v.id == widget.initialVenueId)
           .firstOrNull;
@@ -1048,6 +1047,9 @@ class _BookTabState extends State<BookTab> {
             ? null
             : IconButton(
                 tooltip: localized(widget.arabic, 'Clear search', 'مسح البحث'),
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(44, 44),
+                ),
                 onPressed: () => setState(() {
                   _query = '';
                   _searchController.clear();
@@ -1159,20 +1161,28 @@ class _BookTabState extends State<BookTab> {
         arabic: widget.arabic,
         onTap: () => _selectCategory(VenueType.lounge),
       ),
+      _CategoryVisualCard(
+        title: localized(widget.arabic, 'Workspaces', 'مساحات عمل'),
+        subtitle: localized(widget.arabic, 'Study & Desks', 'مذاكرة ومكاتب'),
+        icon: Icons.workspaces_rounded,
+        isSelected: _type == VenueType.workspace,
+        gradient: const [kObsidian, kObsidianSoft],
+        glowColor: kVolt,
+        count: areaVenues.where((v) => v.type == VenueType.workspace).length,
+        arabic: widget.arabic,
+        onTap: () => _selectCategory(VenueType.workspace),
+      ),
     ];
 
-    // Desktop 4-Column Clean Category Strip
+    // Desktop Clean Category Strip
     final desktopCategoryMatrix = Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Row(
         children: [
-          Expanded(child: categoryCards[0]),
-          const SizedBox(width: 10),
-          Expanded(child: categoryCards[1]),
-          const SizedBox(width: 10),
-          Expanded(child: categoryCards[2]),
-          const SizedBox(width: 10),
-          Expanded(child: categoryCards[3]),
+          for (var i = 0; i < categoryCards.length; i++) ...[
+            if (i > 0) const SizedBox(width: 10),
+            Expanded(child: categoryCards[i]),
+          ],
         ],
       ),
     );
@@ -1183,13 +1193,10 @@ class _BookTabState extends State<BookTab> {
       physics: const BouncingScrollPhysics(),
       child: Row(
         children: [
-          categoryCards[0],
-          const SizedBox(width: 8),
-          categoryCards[1],
-          const SizedBox(width: 8),
-          categoryCards[2],
-          const SizedBox(width: 8),
-          categoryCards[3],
+          for (var i = 0; i < categoryCards.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            categoryCards[i],
+          ],
         ],
       ),
     );
@@ -1665,6 +1672,10 @@ class _BookTabState extends State<BookTab> {
           localized(widget.arabic, 'Sports & Courts', 'ملاعب ورياضة'),
           Icons.sports_soccer_rounded,
         ),
+      VenueType.workspace => (
+          localized(widget.arabic, 'Workspaces & Study', 'مساحات عمل ومذاكرة'),
+          Icons.workspaces_rounded,
+        ),
     };
 
     final activeSubDef =
@@ -1778,6 +1789,8 @@ class _BookTabState extends State<BookTab> {
         localized(widget.arabic, 'All Sports', 'كل الملاعب والرياضة'),
       VenueType.lounge =>
         localized(widget.arabic, 'All Entertainment', 'كل الترفيه والألعاب'),
+      VenueType.workspace =>
+        localized(widget.arabic, 'All Workspaces', 'كل مساحات العمل'),
       null => localized(widget.arabic, 'All', 'الكل'),
     };
 
@@ -1922,6 +1935,9 @@ class _BookTabState extends State<BookTab> {
     final sportsVenues = matchingVenues
         .where((v) => v.type == VenueType.sports)
         .toList();
+    final workspaceVenues = matchingVenues
+        .where((v) => v.type == VenueType.workspace)
+        .toList();
 
     return [
       if (groomingVenues.isNotEmpty) ...[
@@ -1986,6 +2002,29 @@ class _BookTabState extends State<BookTab> {
         ),
         ..._buildResponsiveVenueCollection(
           sportsVenues,
+          selectedVenue,
+          item,
+          estimatedMinutes,
+          isWide: isWide,
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (workspaceVenues.isNotEmpty) ...[
+        _CategorySectionHeader(
+          title: localized(
+              widget.arabic, 'Workspaces & Study', 'مساحات عمل ومذاكرة'),
+          subtitle: localized(
+              widget.arabic,
+              'Quiet desks, meeting rooms & high-speed Wi-Fi pods',
+              'مكاتب هادئة، غرف اجتماعات ومساحات عمل مشتركة'),
+          icon: Icons.workspaces_rounded,
+          count: workspaceVenues.length,
+          accentColor: kSignal,
+          arabic: widget.arabic,
+          onSeeAll: () => _selectCategory(VenueType.workspace),
+        ),
+        ..._buildResponsiveVenueCollection(
+          workspaceVenues,
           selectedVenue,
           item,
           estimatedMinutes,
@@ -2467,8 +2506,10 @@ class _BookTabState extends State<BookTab> {
                                                             alignment: AlignmentDirectional.centerEnd,
                                                             child: FilledButton.icon(
                                                               onPressed: () => _selectSpace(room.id),
-                                                              icon: const Icon(
-                                                                Icons.arrow_forward_rounded,
+                                                              icon: Icon(
+                                                                widget.arabic
+                                                                    ? Icons.arrow_back_rounded
+                                                                    : Icons.arrow_forward_rounded,
                                                                 size: 16,
                                                                 color: Colors.white,
                                                               ),
@@ -2845,7 +2886,7 @@ class _BookTabState extends State<BookTab> {
                                                       final count = minCap + i;
                                                       final isSel = _headcount == count;
                                                       return Padding(
-                                                        padding: const EdgeInsets.only(right: 6),
+                                                        padding: const EdgeInsetsDirectional.only(end: 6),
                                                         child: ChoiceChip(
                                                           label: Text(
                                                             '$count',
@@ -4311,7 +4352,9 @@ class ReservationQuote extends StatelessWidget {
                       onReserve!();
                     },
               icon: Icon(
-                Icons.arrow_forward_rounded,
+                arabic
+                    ? Icons.arrow_back_rounded
+                    : Icons.arrow_forward_rounded,
                 size: 18,
                 color: onReserve == null ? kMuted : Colors.white,
               ),
@@ -4613,6 +4656,12 @@ class CustomerHero extends StatelessWidget {
             localized(arabic, 'PS5 rooms, billiards, ping pong & escape rooms',
                 'غرف بلايستيشن وبلياردو وغرف هروب'),
           ),
+        VenueType.workspace => (
+            Icons.workspaces_rounded,
+            localized(arabic, 'Workspaces & Study', 'مساحات عمل ومذاكرة'),
+            localized(arabic, 'Focus desks, private pods & meeting rooms',
+                'مكاتب هادئة، غرف اجتماعات ومساحات عمل مشتركة'),
+          ),
         null => (
             Icons.explore_rounded,
             localized(arabic, 'Book your next spot', 'احجز مكانك في لحظة'),
@@ -4884,6 +4933,8 @@ class VenueBrowseCard extends StatelessWidget {
                 'https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=640&q=75',
               VenueType.lounge =>
                 'https://images.unsplash.com/photo-1593305841991-05c297ba4575?auto=format&fit=crop&w=640&q=75',
+              VenueType.workspace =>
+                'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=640&q=75',
             };
 
   @override
@@ -4915,6 +4966,9 @@ class VenueBrowseCard extends StatelessWidget {
       VenueType.lounge => isEscape
           ? (itemCount == 1 ? localized(arabic, 'Room', 'غرفة') : localized(arabic, 'Rooms', 'غرف'))
           : (itemCount == 1 ? localized(arabic, 'Space', 'مكان') : localized(arabic, 'Spaces', 'أماكن')),
+      VenueType.workspace => itemCount == 1
+          ? localized(arabic, 'Desk', 'مقعد')
+          : localized(arabic, 'Desks', 'مقاعد'),
     };
     final ratingStr = venue.rating.toStringAsFixed(1);
     final hasReviews = venue.reviews.isNotEmpty;
@@ -5009,6 +5063,8 @@ class VenueBrowseCard extends StatelessWidget {
                                 localized(arabic, 'Grooming', 'حلاقة وعناية'),
                               VenueType.lounge =>
                                 localized(arabic, 'Entertainment', 'ترفيه وألعاب'),
+                              VenueType.workspace =>
+                                localized(arabic, 'Workspaces', 'مساحات عمل'),
                             },
                             style: const TextStyle(
                               color: Colors.white,
@@ -5340,7 +5396,9 @@ class VenueBrowseCard extends StatelessWidget {
                               child: Icon(
                                 selected
                                     ? Icons.close_rounded
-                                    : Icons.arrow_forward_rounded,
+                                    : (arabic
+                                        ? Icons.arrow_back_rounded
+                                        : Icons.arrow_forward_rounded),
                                 size: 16,
                                 color: Colors.white,
                               ),
@@ -5581,7 +5639,7 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                     color: isDark
                         ? (widget.favorite
                             ? const Color(0xFFE11D48).withValues(alpha: 0.2)
-                            : const Color(0xFF1F352D))
+                            : kSurfaceSubtle)
                         : (widget.favorite
                             ? const Color(0xFFFFE4E6)
                             : const Color(0xFFF1F5F9)),

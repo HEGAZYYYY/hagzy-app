@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -275,5 +276,145 @@ void main() {
     expect(requests[1].url.path, '/api/auth/social/apple');
     final appleBody = jsonDecode(requests[1].body) as Map<String, dynamic>;
     expect(appleBody['appleUserId'], 'a-98765');
+  });
+
+  test('HagzyApi retries transient GET 503 once and does not retry POST 503',
+      () async {
+    var getCalls = 0;
+    var postCalls = 0;
+    final api = HagzyApi(
+      baseUrl: 'https://api.example.test',
+      client: MockClient((request) async {
+        if (request.method == 'GET') {
+          getCalls++;
+          if (getCalls == 1) {
+            return http.Response('Service temporarily unavailable', 503);
+          }
+          return http.Response('{"venues":[]}', 200);
+        }
+        postCalls++;
+        return http.Response('{"error":"Server busy"}', 503);
+      }),
+    );
+    addTearDown(api.close);
+
+    expect(await api.venues(), isEmpty);
+    expect(getCalls, 2);
+
+    await expectLater(
+      api.rescheduleBooking(
+        'bk-1',
+        startTime: DateTime.utc(2026, 6, 1, 18, 0),
+        durationMinutes: 60,
+        customerToken: 'cust-tok',
+      ),
+      throwsA(isA<HagzyApiException>()
+          .having((e) => e.statusCode, 'statusCode', 503)),
+    );
+    expect(postCalls, 1); // Mutating PATCH must NEVER retry automatically!
+  });
+
+  test('HagzyApi suppresses raw HTML 5xx bodies in HagzyApiException',
+      () async {
+    const htmlBody = '<!DOCTYPE html><html><body>502 Bad Gateway</body></html>';
+    final api = HagzyApi(
+      baseUrl: 'https://api.example.test',
+      client: MockClient((_) async => http.Response(htmlBody, 502)),
+    );
+    addTearDown(api.close);
+
+    await expectLater(
+      api.venues(),
+      throwsA(
+        isA<HagzyApiException>()
+            .having((e) => e.statusCode, 'statusCode', 502)
+            .having(
+              (e) => e.message,
+              'message',
+              allOf(contains('HTTP 502'), isNot(contains('<!DOCTYPE html>'))),
+            ),
+      ),
+    );
+  });
+
+  test('rescheduleBooking sends PATCH /api/bookings/:id/reschedule with token',
+      () async {
+    http.Request? captured;
+    final api = HagzyApi(
+      baseUrl: 'https://api.example.test',
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({
+            'booking': {'id': 'bk-9', 'status': 'confirmed'}
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(api.close);
+
+    final start = DateTime.utc(2026, 7, 15, 20, 0);
+    final res = await api.rescheduleBooking(
+      'bk-9',
+      startTime: start,
+      durationMinutes: 90,
+      customerToken: 'cust-jwt',
+    );
+    expect(res['booking']['id'], 'bk-9');
+    expect(captured!.method, 'PATCH');
+    expect(captured!.url.path, '/api/bookings/bk-9/reschedule');
+    expect(captured!.headers['authorization'], 'Bearer cust-jwt');
+    final payload = jsonDecode(captured!.body) as Map<String, dynamic>;
+    expect(payload['startsAt'], start.toIso8601String());
+    expect(payload['durationMinutes'], 90);
+  });
+
+  test('submitPaymentProof skips duplicate /payments/intent call and forwards token',
+      () async {
+    final requests = <http.Request>[];
+    final api = HagzyApi(
+      baseUrl: 'https://api.example.test',
+      client: MockClient((request) async {
+        requests.add(request);
+        return http.Response(
+          jsonEncode({
+            'booking': {'id': 'bk-2', 'paymentReference': 'REF-123'}
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(api.close);
+
+    await api.submitPaymentProof(
+      'bk-2',
+      method: 'instapay',
+      reference: 'REF-123',
+      token: 'cust-tok-2',
+    );
+    expect(
+      requests.any((r) => r.url.path.contains('/payments/intent')),
+      isFalse,
+    );
+    expect(requests.first.url.path, '/api/bookings/bk-2/payment-proof');
+    expect(requests.first.headers['authorization'], 'Bearer cust-tok-2');
+    expect(requests.last.headers['authorization'], 'Bearer cust-tok-2');
+  });
+
+  test('TimeoutException is handled on GET retry before surfacing', () async {
+    var attempts = 0;
+    final api = HagzyApi(
+      baseUrl: 'https://api.example.test',
+      client: MockClient((_) async {
+        attempts++;
+        if (attempts == 1) throw TimeoutException('Simulated timeout');
+        return http.Response('{"venues":[]}', 200);
+      }),
+    );
+    addTearDown(api.close);
+
+    expect(await api.venues(), isEmpty);
+    expect(attempts, 2);
   });
 }

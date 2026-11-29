@@ -13,6 +13,9 @@ val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
+if (project.hasProperty("requireReleaseSigning") && !keystorePropertiesFile.exists()) {
+    throw GradleException("Release signing requested (-PrequireReleaseSigning) but android/key.properties was not found.")
+}
 
 android {
     namespace = "com.hagzy.app"

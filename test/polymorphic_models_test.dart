@@ -256,7 +256,7 @@ void main() {
       final shareText = booking.buildWhatsAppShareMessage();
       expect(shareText, contains('Billiards 1v1 Challenger Match'));
       expect(shareText, contains('Stars Lounge Kafr El Sheikh'));
-      expect(shareText, contains('https://hagzy.app/join/bk_challenger_99'));
+      expect(shareText, contains('https://hagzy.shop/join/bk_challenger_99'));
 
       // Claim spot
       final updated = booking.addParticipant('usr_challenger');

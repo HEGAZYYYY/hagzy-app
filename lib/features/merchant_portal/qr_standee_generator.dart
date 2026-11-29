@@ -18,7 +18,7 @@ String resolveVenueBookingUrl(String venueId) {
       }
     } catch (_) {}
   }
-  return 'https://hagzy-web.onrender.com/#/venue/$venueId';
+  return 'https://hagzy.shop/#/venue/$venueId';
 }
 
 /// Printable In-App Counter Standee Generator for Venue Merchants
@@ -47,6 +47,7 @@ class QrStandeeGenerator extends StatelessWidget {
         actions: [
           if (onPrintOrShare != null)
             IconButton(
+              tooltip: isArabic ? 'مشاركة أو طباعة' : 'Print or Share',
               icon: const Icon(Icons.print_rounded),
               onPressed: onPrintOrShare,
             ),
@@ -95,6 +96,8 @@ class QrStandeeGenerator extends StatelessWidget {
                 Text(
                   venue.name,
                   textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Colors.black87,
                     fontWeight: FontWeight.bold,

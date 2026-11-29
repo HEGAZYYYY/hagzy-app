@@ -396,8 +396,16 @@ test('WHATSAPP REMINDERS & BOT: Custom reminder timing, PUT update, WhatsApp bot
   const bkId = bRes.json.booking.id;
   await call('POST', `/api/admin/bookings/${bkId}/confirm`, { token: partnerToken });
 
-  // Bot status shows booking details + QR URL + balance
+  // Unauthenticated chatbot IDOR attempt MUST NOT leak customer booking/QR
+  const unauthBot = await call('POST', '/api/chatbot/message', {
+    body: { phone: '01066554433', message: 'حجزي', language: 'AR' },
+  });
+  assert.equal(unauthBot.status, 200);
+  assert.ok(!unauthBot.json.reply.includes('scanBooking='));
+
+  // Authenticated customer bot status shows booking details + QR URL + balance
   const statusBot = await call('POST', '/api/chatbot/message', {
+    token: botCustToken,
     body: { phone: '01066554433', message: 'حجزي', language: 'AR' },
   });
   assert.equal(statusBot.status, 200);
@@ -406,6 +414,7 @@ test('WHATSAPP REMINDERS & BOT: Custom reminder timing, PUT update, WhatsApp bot
 
   // Update via WhatsApp command: "تذكير 6" -> 360 mins
   const remindBot = await call('POST', '/api/chatbot/message', {
+    token: botCustToken,
     body: { phone: '01066554433', message: 'تذكير 6', language: 'AR' },
   });
   assert.equal(remindBot.status, 200);

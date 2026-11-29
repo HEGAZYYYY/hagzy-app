@@ -669,7 +669,7 @@ class FloatingDock extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
             child: HagzySlidingSelector(
-              height: 60,
+              height: 64,
               padding: const EdgeInsets.all(5),
               itemCount: localizedItems.length,
               selectedIndex: selectedIndex,
@@ -684,65 +684,73 @@ class FloatingDock extends StatelessWidget {
                 borderRadius: BorderRadius.circular(HagzyTokens.radiusLarge - 1),
               ),
               itemBuilder: (context, index, selected) {
-                final showBadge = index == 1 && badgeCount > 0;
-                return HagzyTap(
-                  scaleDown: 0.95,
-                  haptic: HagzyHapticStyle.selection,
-                  onTap: () => onDestinationSelected(index),
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Icon(
-                                localizedItems[index].$1,
-                                size: 20,
-                                color: selected ? kBrandAccent : kMuted,
-                              ),
-                              if (showBadge)
-                                PositionedDirectional(
-                                  end: -9,
-                                  top: -6,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 5, vertical: 1),
-                                    decoration: BoxDecoration(
-                                      color: kVermilion,
-                                      borderRadius: BorderRadius.circular(
-                                          HagzyTokens.radiusFull),
-                                    ),
-                                    child: Text(
-                                      '$badgeCount',
-                                      style: hagzyMonoStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
+                final badgeTabIndex =
+                    customerMode ? 1 : (previewMode ? 2 : 0);
+                final showBadge = index == badgeTabIndex && badgeCount > 0;
+                return Semantics(
+                  selected: selected,
+                  button: true,
+                  label: localizedItems[index].$2,
+                  child: HagzyTap(
+                    scaleDown: 0.95,
+                    haptic: HagzyHapticStyle.selection,
+                    onTap: () => onDestinationSelected(index),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Icon(
+                                  localizedItems[index].$1,
+                                  size: 20,
+                                  color: selected ? kBrandAccent : kMuted,
+                                ),
+                                if (showBadge)
+                                  PositionedDirectional(
+                                    end: -9,
+                                    top: -6,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 5, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: kVermilion,
+                                        borderRadius: BorderRadius.circular(
+                                            HagzyTokens.radiusFull),
+                                      ),
+                                      child: Text(
+                                        '$badgeCount',
+                                        style: hagzyMonoStyle(
+                                          color: Colors.white,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                   ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                localizedItems[index].$2,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: selected ? kInk : kMuted,
+                                  fontSize: 11,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
                                 ),
-                            ],
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              localizedItems[index].$2,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: selected ? kInk : kMuted,
-                                fontSize: 12.5,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w600,
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),

@@ -129,7 +129,7 @@ void main() {
       );
 
       expect(find.textContaining('Release Thursday 9:00 PM at Stars Lounge?'), findsOneWidget);
-      expect(find.textContaining('other people viewed this slot recently'), findsOneWidget);
+      expect(find.textContaining('Leaving now releases'), findsOneWidget);
       expect(find.text('Keep My Slot 🔒'), findsOneWidget);
       expect(find.text('Release slot to others'), findsOneWidget);
 

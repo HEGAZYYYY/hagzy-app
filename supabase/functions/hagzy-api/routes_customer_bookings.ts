@@ -3,11 +3,13 @@ import {
   attachBookingQrMeta,
   claimCustomerBookings,
   doesPartnerOwnVenue,
+  findUserByIdentity,
   isUserAdmin,
   resolveUserFromToken,
   revokeToken,
   sanitizeUserResponse,
 } from './_shared/auth.ts';
+import { parseClientTimestamp } from './_shared/cairoTime.ts';
 import {
   getSupabaseAdmin,
   loadAllVenuesWithUnits,
@@ -60,20 +62,46 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
 
     if (email) {
       const cleanEmail = String(email).trim().toLowerCase();
-      const { data: dup } = await supabase.from('users').select('id').neq('id', auth.userRow.id).ilike('email', cleanEmail).maybeSingle();
+      if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+        return c.json({ error: 'Please enter a valid email address.' }, 400);
+      }
+      if (isUserAdmin({ email: cleanEmail })) {
+        return c.json({ error: 'This email address is reserved.' }, 403);
+      }
+      const { data: dup } = await supabase.from('users').select('id').neq('id', auth.userRow.id).ilike('email', cleanEmail).limit(1).maybeSingle();
       if (dup) return c.json({ error: 'This email is already in use by another account.' }, 409);
-      updates.email = cleanEmail;
+      if (cleanEmail !== String(auth.userRow.email || '').trim().toLowerCase()) {
+        updates.email = cleanEmail;
+        updates.email_verified = false;
+      }
     }
     if (phone) {
-      const cleanPhone = String(phone).replace(/\D/g, '');
-      const { data: allUsers } = await supabase.from('users').select('id, phone').neq('id', auth.userRow.id);
-      if ((allUsers || []).some(u => normalizeLocalPhone(u.phone) === normalizeLocalPhone(cleanPhone))) {
+      const normNewPhone = normalizeLocalPhone(phone);
+      if (!/^01[0125]\d{8}$/.test(normNewPhone)) {
+        return c.json({ error: 'Please enter a valid 11-digit Egyptian mobile number.' }, 400);
+      }
+      if (isUserAdmin({ phone: normNewPhone })) {
+        return c.json({ error: 'This phone number is reserved.' }, 403);
+      }
+      const { data: phoneCandidates } = await supabase
+        .from('users')
+        .select('id, phone')
+        .neq('id', auth.userRow.id)
+        .ilike('phone', `%${normNewPhone.slice(-10)}`)
+        .limit(20);
+      if ((phoneCandidates || []).some(u => normalizeLocalPhone(u.phone) === normNewPhone)) {
         return c.json({ error: 'This phone number is already in use by another account.' }, 409);
       }
-      updates.phone = normalizeLocalPhone(cleanPhone) || cleanPhone;
+      if (normNewPhone !== normalizeLocalPhone(auth.userRow.phone)) {
+        updates.phone = normNewPhone;
+        updates.phone_verified = false;
+      }
     }
-    if (name && typeof name === 'string') updates.name = name.trim();
+    if (name && typeof name === 'string') updates.name = name.trim().slice(0, 80);
 
+    if (Object.keys(updates).length === 0) {
+      return c.json({ success: true, customer: await sanitizeUserResponse(supabase, auth.userRow) });
+    }
     const { data: updated } = await supabase.from('users').update(updates).eq('id', auth.userRow.id).select('*').single();
     if (updated) await claimCustomerBookings(supabase, updated);
     return c.json({ success: true, customer: await sanitizeUserResponse(supabase, updated || auth.userRow) });
@@ -121,12 +149,11 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
     if (!auth.isOwner) return c.json({ error: 'Forbidden: Only platform owner can adjust customer wallets' }, 403);
     const { amount, userId, email, phone, description } = await c.req.json().catch(() => ({}));
 
-    const { data: users } = await supabase.from('users').select('id, email, phone');
-    const target = (users || []).find(u =>
-      (userId && u.id === userId) ||
-      (email && (u.email || '').toLowerCase() === String(email).trim().toLowerCase()) ||
-      (phone && normalizeLocalPhone(u.phone) === normalizeLocalPhone(phone)),
-    );
+    const target = await findUserByIdentity(supabase, {
+      id: userId ? String(userId) : '',
+      email: email ? String(email) : '',
+      phone: phone ? String(phone) : '',
+    });
     if (!target) return c.json({ error: 'User not found' }, 404);
     const numAmount = Number(amount);
     if (!Number.isFinite(numAmount) || numAmount <= 0 || numAmount > 100000) {
@@ -260,14 +287,12 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
   });
 
   app.post('/api/venues/:id/reviews', async c => {
+    const auth = await requireCustomer(c);
+    if ('error' in auth) return auth.error;
+
     const venueId = c.req.param('id');
     const venue = await loadFullVenueWithUnits(supabase, venueId);
     if (!venue) return c.json({ error: 'Venue not found' }, 404);
-
-    const authHeader = c.req.header('authorization') || '';
-    const resolved = authHeader.startsWith('Bearer ')
-      ? await resolveUserFromToken(supabase, authHeader.slice(7))
-      : null;
 
     const { authorName, author, rating, comment, bookingId } = await c.req.json().catch(() => ({}));
     const numRating = Number(rating);
@@ -275,19 +300,40 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       return c.json({ error: 'Rating must be between 1 and 5' }, 400);
     }
 
+    let linkedBookingId: string | null = null;
+    let verifiedBooking = false;
+    const { data: userVenueBookings } = await supabase
+      .from('bookings')
+      .select('id, status, confirmed')
+      .eq('venue_id', venueId)
+      .eq('customer_id', auth.userRow.id)
+      .in('status', ['confirmed', 'checked_in', 'completed'])
+      .limit(20);
+    const qualified = userVenueBookings || [];
+    if (bookingId) {
+      const matched = qualified.find(b => b.id === String(bookingId));
+      if (matched) {
+        linkedBookingId = matched.id;
+        verifiedBooking = true;
+      }
+    } else if (qualified.length > 0) {
+      linkedBookingId = qualified[0].id;
+      verifiedBooking = true;
+    }
+
     const revId = `rev_${crypto.randomUUID().slice(0, 8)}`;
     const reviewDate = new Date().toISOString().split('T')[0];
-    const cleanAuthor = String(authorName || author || resolved?.userRow?.name || 'Member').slice(0, 60);
+    const cleanAuthor = String(authorName || author || auth.userRow.name || 'Member').slice(0, 60);
     await supabase.from('venue_reviews').insert({
       id: revId,
       venue_id: venueId,
-      user_id: resolved?.userRow?.id || null,
-      booking_id: bookingId || null,
+      user_id: auth.userRow.id,
+      booking_id: linkedBookingId,
       author_name: cleanAuthor,
       rating: numRating,
       comment: String(comment || '').slice(0, 500),
       review_date: reviewDate,
-      verified_booking: true,
+      verified_booking: verifiedBooking,
     });
 
     const { data: allReviews } = await supabase.from('venue_reviews').select('rating').eq('venue_id', venueId);
@@ -300,7 +346,7 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
     const updatedVenue = await loadFullVenueWithUnits(supabase, venueId);
     return c.json({
       success: true,
-      review: { id: revId, authorName: cleanAuthor, rating: numRating, comment: String(comment || ''), date: reviewDate },
+      review: { id: revId, authorName: cleanAuthor, rating: numRating, comment: String(comment || ''), date: reviewDate, verifiedBooking },
       venue: updatedVenue,
     });
   });
@@ -330,7 +376,7 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       isAdmin = false;
     }
 
-    const start = new Date(body.startsAt);
+    const start = parseClientTimestamp(body.startsAt);
     const duration = Number(body.durationMinutes);
     if (Number.isNaN(start.getTime())) return c.json({ error: 'Invalid start time' }, 400);
     if (!Number.isInteger(duration) || duration < 15 || duration > 720) {
@@ -372,7 +418,7 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
     }
 
     let finalPrice = pricing.finalPrice;
-    if (Number.isFinite(Number(body.price)) && Number(body.price) > finalPrice) {
+    if (isAdmin && Number.isFinite(Number(body.price)) && Number(body.price) > finalPrice) {
       finalPrice = Number(body.price);
     }
 
@@ -381,11 +427,10 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       const cleanEmail = String(body.email || '').trim().toLowerCase();
       const normPhone = normalizeLocalPhone(body.phone || body.customerPhone);
       if (cleanEmail || normPhone) {
-        const { data: users } = await supabase.from('users').select('*');
-        ownerRow = (users || []).find(u =>
-          (cleanEmail && (u.email || '').toLowerCase() === cleanEmail) ||
-          (normPhone && normalizeLocalPhone(u.phone) === normPhone),
-        ) || null;
+        ownerRow = await findUserByIdentity(supabase, {
+          email: cleanEmail,
+          phone: normPhone,
+        });
       }
     }
 
@@ -402,7 +447,11 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       ? (body.walkIn ? 'confirmed' : String(body.status || 'confirmed'))
       : (chargeWallet ? 'confirmed' : 'pending_payment');
     const confirmed = isAdmin ? status === 'confirmed' : chargeWallet;
-    const dueNow = chargeWallet ? 0 : Number(pricing.dueNow ?? body.dueNow ?? finalPrice);
+    const dueNow = chargeWallet
+      ? 0
+      : (isAdmin
+        ? Number(body.dueNow ?? pricing.dueNow ?? finalPrice)
+        : Number(pricing.dueNow ?? finalPrice));
     const holdExpiresAt = isAdmin
       ? (body.holdExpiresAt || null)
       : (chargeWallet ? null : new Date(Date.now() + 15 * 60 * 1000).toISOString());
@@ -465,10 +514,6 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       );
     }
 
-    if (chargeWallet) {
-      await supabase.from('bookings').update({ due_now: 0 }).eq('id', bookingId);
-    }
-
     const { data: bRow } = await supabase.from('bookings').select('*').eq('id', bookingId).single();
     if (bRow && !body.blockReason) {
       await notifyVenueOwner(supabase, {
@@ -485,7 +530,7 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
     });
   });
 
-  // Customer own bookings
+  // Customer own bookings (SQL-filtered, never full-table scan)
   app.get('/api/bookings', async c => {
     const auth = await requireCustomer(c);
     if ('error' in auth) return auth.error;
@@ -493,14 +538,35 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
 
     const userPhone = auth.userRow.phone_verified ? normalizeLocalPhone(auth.userRow.phone) : '';
     const userEmail = auth.userRow.email_verified ? String(auth.userRow.email || '').trim().toLowerCase() : '';
-    const { data: rows } = await supabase.from('bookings').select('*').order('created_at', { ascending: false });
 
-    const matched = (rows || []).filter(b => {
-      if (b.customer_id === auth.userRow.id) return true;
-      if (userPhone && normalizeLocalPhone(b.customer_phone) === userPhone) return true;
-      if (userEmail && String(b.customer_email || '').trim().toLowerCase() === userEmail) return true;
-      return false;
-    });
+    const queries: Promise<{ data: any[] | null }>[] = [
+      supabase.from('bookings').select('*').eq('customer_id', auth.userRow.id).order('created_at', { ascending: false }).limit(200),
+    ];
+    if (userEmail) {
+      queries.push(
+        supabase.from('bookings').select('*').ilike('customer_email', userEmail).order('created_at', { ascending: false }).limit(100),
+      );
+    }
+    if (userPhone) {
+      queries.push(
+        supabase.from('bookings').select('*').ilike('customer_phone', `%${userPhone.slice(-10)}`).order('created_at', { ascending: false }).limit(100),
+      );
+    }
+
+    const results = await Promise.all(queries);
+    const byId = new Map<string, any>();
+    for (const res of results) {
+      for (const b of res.data || []) {
+        const owns =
+          b.customer_id === auth.userRow.id ||
+          (userPhone && normalizeLocalPhone(b.customer_phone) === userPhone) ||
+          (userEmail && String(b.customer_email || '').trim().toLowerCase() === userEmail);
+        if (owns) byId.set(b.id, b);
+      }
+    }
+    const matched = Array.from(byId.values()).sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime(),
+    );
     const mine = await Promise.all(matched.map(b => attachBookingQrMeta(mapBookingRowToJson(b))));
 
     return c.json({ success: true, bookings: mine });
@@ -539,7 +605,61 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
     });
   });
 
-  // Customer booking cancel + >= 6h wallet refund
+  // Customer booking reschedule (atomic Postgres RPC with overlap guard, >= 2h notice)
+  app.patch('/api/bookings/:id/reschedule', async c => {
+    const auth = await requireCustomer(c);
+    if ('error' in auth) return auth.error;
+    const { data: bRow } = await supabase.from('bookings').select('*').eq('id', c.req.param('id')).maybeSingle();
+    if (!bRow) return c.json({ error: 'Booking not found' }, 404);
+
+    const isOwner =
+      bRow.customer_id === auth.userRow.id ||
+      (auth.userRow.phone_verified && normalizeLocalPhone(auth.userRow.phone) === normalizeLocalPhone(bRow.customer_phone)) ||
+      (auth.userRow.email_verified && String(auth.userRow.email || '').toLowerCase() === String(bRow.customer_email || '').toLowerCase());
+    if (!isOwner) return c.json({ error: 'You are not authorized to reschedule this booking.' }, 403);
+
+    const hoursUntil = (new Date(bRow.starts_at).getTime() - Date.now()) / (3600 * 1000);
+    if (hoursUntil < 2) {
+      return c.json({ error: 'Rescheduling must be done at least 2 hours before start time.' }, 400);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const newStart = parseClientTimestamp(body.startsAt ?? body.startTime);
+    if (Number.isNaN(newStart.getTime()) || newStart.getTime() <= Date.now()) {
+      return c.json({ error: 'Valid future start time is required.' }, 400);
+    }
+    const reqDuration = body.durationMinutes != null ? Number(body.durationMinutes) : null;
+    if (reqDuration != null && (!Number.isInteger(reqDuration) || reqDuration < 15 || reqDuration > 720)) {
+      return c.json({ error: 'Invalid duration.' }, 400);
+    }
+
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_reschedule_booking_atomic', {
+      p_booking_id: bRow.id,
+      p_new_starts_at: newStart.toISOString(),
+      p_new_duration: reqDuration,
+      p_actor: auth.userRow.email || auth.userRow.phone || 'customer',
+    });
+    if (rpcErr || !rpcRes?.ok) {
+      return c.json({ error: rpcRes?.error || rpcErr?.message || 'Reschedule failed' }, (rpcRes?.status || 500) as any);
+    }
+
+    const { data: updated } = await supabase.from('bookings').select('*').eq('id', bRow.id).single();
+    if (updated) {
+      const venueObj = await loadFullVenueWithUnits(supabase, updated.venue_id);
+      await notifyVenueOwner(supabase, {
+        venue: venueObj,
+        booking: updated,
+        eventType: updated.confirmed ? 'booking_confirmed' : 'booking_created',
+        extraReason: 'Customer rescheduled slot',
+      });
+    }
+    return c.json({
+      success: true,
+      booking: await attachBookingQrMeta(mapBookingRowToJson(updated!)),
+    });
+  });
+
+  // Customer booking cancel + >= 6h atomic wallet refund
   app.post('/api/bookings/:id/cancel', async c => {
     const auth = await requireCustomer(c);
     if ('error' in auth) return auth.error;
@@ -552,52 +672,25 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       (auth.userRow.email_verified && String(auth.userRow.email || '').toLowerCase() === String(bRow.customer_email || '').toLowerCase());
 
     if (!isOwner) return c.json({ error: 'You are not authorized to cancel this booking.' }, 403);
-    if (bRow.cancelled || bRow.status === 'cancelled') return c.json({ error: 'This booking has already been cancelled.' }, 400);
-    if (bRow.status === 'expired') return c.json({ error: 'This reservation hold has already expired.' }, 400);
-    if (new Date(bRow.starts_at).getTime() <= Date.now()) {
-      return c.json({ error: 'Cannot cancel a booking that has already started or elapsed.' }, 400);
-    }
     if (!canTransition(bRow.status, BOOKING_STATUS.CANCELLED)) {
       return c.json({ error: 'Cannot cancel booking in current status.' }, 409);
     }
 
-    await supabase
-      .from('bookings')
-      .update({
-        status: BOOKING_STATUS.CANCELLED,
-        cancelled: true,
-        cancelled_at: new Date().toISOString(),
-        expires_at: null,
-      })
-      .eq('id', bRow.id);
-
-    await supabase.from('audit_log').insert({
-      id: `aud_${Date.now()}_${crypto.randomUUID().slice(0, 5)}`,
-      booking_id: bRow.id,
-      venue_id: bRow.venue_id,
-      user_id: auth.userRow.id,
-      action: 'booking_transition',
-      from_status: bRow.status,
-      to_status: BOOKING_STATUS.CANCELLED,
-      actor: auth.userRow.email || auth.userRow.phone || 'customer',
-      reason: 'Customer cancelled booking',
-    });
-
     const hoursUntil = (new Date(bRow.starts_at).getTime() - Date.now()) / (3600 * 1000);
-    if (bRow.payment_method === 'wallet' && hoursUntil >= 6) {
-      const refundAmt = Number(bRow.deposit_amount || bRow.due_now || bRow.actual_paid_amount || bRow.total_price || 0);
-      if (refundAmt > 0) {
-        await supabase.rpc('rpc_apply_wallet_entry_atomic', {
-          p_entry_id: `led_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
-          p_user_id: auth.userRow.id,
-          p_booking_id: bRow.id,
-          p_amount: refundAmt,
-          p_entry_type: 'REFUND',
-          p_reference_id: bRow.id,
-          p_description: `Full refund for cancellation >=6h before start (${bRow.id})`,
-          p_actor: 'system',
-        });
-      }
+    const eligibleRefund = bRow.payment_method === 'wallet' && hoursUntil >= 6
+      ? Number(bRow.actual_paid_amount || bRow.deposit_amount || bRow.due_now || bRow.total_price || 0)
+      : 0;
+
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_cancel_booking_atomic', {
+      p_booking_id: bRow.id,
+      p_actor: auth.userRow.email || auth.userRow.phone || 'customer',
+      p_reason: 'Customer cancelled booking',
+      p_refund_user_id: eligibleRefund > 0 ? auth.userRow.id : null,
+      p_refund_amount: eligibleRefund,
+      p_allow_past: false,
+    });
+    if (rpcErr || !rpcRes?.ok) {
+      return c.json({ error: rpcRes?.error || rpcErr?.message || 'Cancellation failed' }, (rpcRes?.status || 500) as any);
     }
 
     const { data: updated } = await supabase.from('bookings').select('*').eq('id', bRow.id).single();
@@ -609,6 +702,7 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       success: true,
       message: 'Booking cancelled successfully.',
       booking: await attachBookingQrMeta(mapBookingRowToJson(updated!)),
+      ...(rpcRes.walletBalance != null ? { walletBalance: Number(rpcRes.walletBalance) } : {}),
     });
   });
 
@@ -621,13 +715,40 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
     return c.json({ success: true, booking: safe });
   });
 
-  // Payment proof submission
+  // Payment proof submission (requires auth ownership when linked; guest booking requires phone verification; no duplicate open intents)
   app.post('/api/bookings/:id/payment-proof', async c => {
+    const authHeader = c.req.header('authorization') || '';
+    const resolved = authHeader.startsWith('Bearer ')
+      ? await resolveUserFromToken(supabase, authHeader.slice(7))
+      : null;
+
     const { data: bRow } = await supabase.from('bookings').select('*').eq('id', c.req.param('id')).maybeSingle();
     if (!bRow) return c.json({ error: 'Booking not found' }, 404);
-    if (bRow.status !== 'pending_payment') return c.json({ error: 'This booking is not awaiting payment' }, 409);
+    if (bRow.cancelled || bRow.status !== 'pending_payment') {
+      return c.json({ error: 'This booking is not awaiting payment' }, 409);
+    }
+    if (bRow.expires_at && new Date(bRow.expires_at).getTime() < Date.now()) {
+      return c.json({ error: 'This reservation hold has expired. Please start a new booking.' }, 410);
+    }
 
     const body = await c.req.json().catch(() => ({}));
+    if (bRow.customer_id) {
+      if (!resolved?.userRow) return c.json({ error: 'Authentication required' }, 401);
+      const isOwner =
+        bRow.customer_id === resolved.userRow.id ||
+        (resolved.userRow.phone_verified && normalizeLocalPhone(resolved.userRow.phone) === normalizeLocalPhone(bRow.customer_phone)) ||
+        (resolved.userRow.email_verified && String(resolved.userRow.email || '').toLowerCase() === String(bRow.customer_email || '').toLowerCase());
+      if (!isOwner && !isUserAdmin(resolved.claims)) {
+        return c.json({ error: 'Forbidden' }, 403);
+      }
+    } else if (!resolved?.userRow) {
+      const providedPhone = normalizeLocalPhone(body.customerPhone || body.phone || '');
+      const bookingPhone = normalizeLocalPhone(bRow.customer_phone);
+      if (!bookingPhone || !providedPhone || providedPhone !== bookingPhone) {
+        return c.json({ error: 'Authentication or matching booking phone is required' }, 401);
+      }
+    }
+
     const method = String(body.method || '');
     const reference = String(body.reference || '').trim();
     if (!['instapay', 'vodafone_cash', 'vodafoneCash', 'fawry', 'card'].includes(method) && !/^[\w \-]{2,32}$/.test(method)) {
@@ -637,7 +758,9 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       return c.json({ error: 'Invalid payment reference' }, 400);
     }
 
-    const holdExpiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const holdExpiresAt = bRow.extra?.proofSubmitted && bRow.expires_at
+      ? bRow.expires_at
+      : new Date(Date.now() + 30 * 60 * 1000).toISOString();
     const extra = { ...(bRow.extra || {}), proofSubmitted: true, paymentProof: { method, reference, submittedAt: new Date().toISOString() } };
     const lowerM = method.toLowerCase();
     if (lowerM.includes('insta') || lowerM.includes('vodafone') || lowerM.includes('wallet')) {
@@ -645,19 +768,37 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       const normalizedSender = normalizeSenderId(intentMethod, reference);
       if (normalizedSender) {
         extra.expectedSenderIdentifier = normalizedSender;
-        const intentId = `intent_${bRow.id}_${intentMethod.toLowerCase()}`;
-        const expectedAmt = Math.max(5, Number(bRow.due_now ?? bRow.deposit_amount ?? bRow.total_price ?? 5));
-        await supabase.from('payment_intents').upsert({
-          id: intentId,
-          booking_id: bRow.id,
-          raw_booking_id: bRow.id,
-          user_id: bRow.customer_id || null,
-          payment_method: intentMethod,
-          expected_sender_identifier: normalizedSender,
-          expected_amount: expectedAmt,
-          status: 'AWAITING_TRANSFER',
-          expires_at: holdExpiresAt,
-        });
+        const { data: existingOpen } = await supabase
+          .from('payment_intents')
+          .select('id')
+          .eq('booking_id', bRow.id)
+          .eq('status', 'AWAITING_TRANSFER')
+          .maybeSingle();
+
+        if (existingOpen) {
+          await supabase
+            .from('payment_intents')
+            .update({
+              payment_method: intentMethod,
+              expected_sender_identifier: normalizedSender,
+              expires_at: holdExpiresAt,
+            })
+            .eq('id', existingOpen.id);
+        } else {
+          const intentId = `pi_${bRow.id}_${crypto.randomUUID().slice(0, 6)}`;
+          const expectedAmt = Math.max(5, Number(bRow.due_now ?? bRow.deposit_amount ?? bRow.total_price ?? 5));
+          await supabase.from('payment_intents').insert({
+            id: intentId,
+            booking_id: bRow.id,
+            raw_booking_id: bRow.id,
+            user_id: bRow.customer_id || resolved?.userRow?.id || null,
+            payment_method: intentMethod,
+            expected_sender_identifier: normalizedSender,
+            expected_amount: expectedAmt,
+            status: 'AWAITING_TRANSFER',
+            expires_at: holdExpiresAt,
+          });
+        }
       }
     }
 
@@ -678,10 +819,24 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
 
   // Fawry reference generation
   app.post('/api/bookings/:id/fawry-reference', async c => {
+    const authHeader = c.req.header('authorization') || '';
+    const resolved = authHeader.startsWith('Bearer ')
+      ? await resolveUserFromToken(supabase, authHeader.slice(7))
+      : null;
+
     const { data: bRow } = await supabase.from('bookings').select('*').eq('id', c.req.param('id')).maybeSingle();
     if (!bRow) return c.json({ error: 'Booking not found' }, 404);
-    if (bRow.cancelled || bRow.status === 'cancelled') {
-      return c.json({ error: 'Cannot issue reference for a cancelled booking' }, 409);
+    if (bRow.cancelled || bRow.status === 'cancelled' || bRow.status === 'expired') {
+      return c.json({ error: 'Cannot issue reference for a cancelled or expired booking' }, 409);
+    }
+    if (bRow.expires_at && new Date(bRow.expires_at).getTime() < Date.now()) {
+      return c.json({ error: 'Reservation hold has expired' }, 410);
+    }
+    if (bRow.customer_id) {
+      if (!resolved?.userRow) return c.json({ error: 'Authentication required' }, 401);
+      if (bRow.customer_id !== resolved.userRow.id && !isUserAdmin(resolved.claims)) {
+        return c.json({ error: 'Forbidden' }, 403);
+      }
     }
 
     const { customerName, phone } = await c.req.json().catch(() => ({}));
@@ -689,11 +844,11 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
     for (const ch of String(bRow.id)) hash = ((hash * 31) + ch.charCodeAt(0)) & 0x7fffffff;
     const digits = String(9000000000 + (hash % 999999999));
     const referenceNumber = `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const expiresAt = bRow.expires_at || new Date(Date.now() + 30 * 60 * 1000).toISOString();
 
     await supabase.from('bookings').update({
-      ...(customerName ? { customer_name: String(customerName).slice(0, 80) } : {}),
-      ...(phone ? { customer_phone: String(phone).slice(0, 30) } : {}),
+      ...(customerName && !bRow.customer_name ? { customer_name: String(customerName).slice(0, 80) } : {}),
+      ...(phone && !bRow.customer_phone ? { customer_phone: String(phone).slice(0, 30) } : {}),
       payment_method: 'fawry',
       expires_at: expiresAt,
       extra: { ...(bRow.extra || {}), fawryReference: referenceNumber },

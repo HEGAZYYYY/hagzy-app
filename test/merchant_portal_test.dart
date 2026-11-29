@@ -87,13 +87,13 @@ void main() {
       expect(find.textContaining('1450 EGP'), findsOneWidget);
       expect(find.textContaining('6 no-shows'), findsOneWidget);
       expect(find.text('Turn On Automated Deposits'), findsOneWidget);
-      expect(find.text('I\'ll absorb the losses'), findsOneWidget);
+      expect(find.text('Dismiss for now'), findsOneWidget);
 
       await tester.tap(find.text('Turn On Automated Deposits'));
       await tester.pump();
       expect(proTapped, isTrue);
 
-      await tester.tap(find.text('I\'ll absorb the losses'));
+      await tester.tap(find.text('Dismiss for now'));
       await tester.pump();
       expect(absorbTapped, isTrue);
     });

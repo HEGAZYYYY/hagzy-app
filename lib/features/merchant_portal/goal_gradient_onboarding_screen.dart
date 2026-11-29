@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/models/models_v2.dart';
+import '../../models/models.dart' show governorateName, kEgyptGovernorateCoordinates;
+import '../../theme/hagzy_theme.dart';
 import 'category_templates.dart';
 
 /// Merchant Onboarding Flow
@@ -30,8 +32,47 @@ class _GoalGradientOnboardingScreenState
 
   String _selectedCity = 'Kafr El Sheikh';
   final Set<String> _selectedCategories = {'playstation'};
-  final double _lat = 31.1107;
-  final double _lng = 30.9388;
+
+  static (double, double) _coordinatesForCity(String city) {
+    final direct = kEgyptGovernorateCoordinates[city];
+    if (direct != null) return direct;
+    switch (city) {
+      case 'Kafr El Sheikh':
+        return kEgyptGovernorateCoordinates['Kafr El Sheikh'] ??
+            (31.1107, 30.9388);
+      case 'Tanta':
+        return kEgyptGovernorateCoordinates['Gharbia'] ?? (30.7865, 31.0004);
+      case 'New Cairo':
+        return (30.0074, 31.4913);
+      case 'Mansoura':
+        return kEgyptGovernorateCoordinates['Dakahlia'] ?? (31.0409, 31.3785);
+      default:
+        return (30.0444, 31.2357);
+    }
+  }
+
+  static String _localizedCity(String city, bool arabic) {
+    if (!arabic) return city;
+    return switch (city) {
+      'New Cairo' => 'القاهرة الجديدة',
+      'Tanta' => 'طنطا',
+      'Mansoura' => 'المنصورة',
+      _ => governorateName(city, true),
+    };
+  }
+
+  static String _localizedCategory(String cat, bool arabic) {
+    return switch (cat) {
+      'playstation' => arabic ? 'بلايستيشن وجيمنج' : 'PlayStation & Gaming',
+      'billiards' => arabic ? 'بلياردو وسنوكر' : 'Billiards & Pool',
+      'ping_pong' => arabic ? 'بينج بونج' : 'Ping Pong',
+      'workspace' => arabic ? 'مساحات عمل ومذاكرة' : 'Workspaces & Study',
+      'escape_room' => arabic ? 'غرف هروب' : 'Escape Rooms',
+      'barber' => arabic ? 'صالون حلاقة وعناية' : 'Barbershop & Grooming',
+      'court' => arabic ? 'ملاعب بادل وكورة' : 'Padel & Football',
+      _ => cat.toUpperCase(),
+    };
+  }
 
   int _currentStepIndex = 1; // Honest 2-step onboarding (Step 1: Info, Step 2: Payouts)
 
@@ -107,14 +148,15 @@ class _GoalGradientOnboardingScreenState
       );
     }
 
+    final coords = _coordinatesForCity(_selectedCity);
     final venue = HagzyVenue(
       id: venueId,
       ownerId: widget.ownerId,
       name: name,
       city: _selectedCity,
       address: address,
-      lat: _lat,
-      lng: _lng,
+      lat: coords.$1,
+      lng: coords.$2,
       categories: _selectedCategories.toList(),
       instapayAddress: instapay.isNotEmpty ? instapay : null,
       walletNumber: wallet.isNotEmpty ? wallet : null,
@@ -243,9 +285,9 @@ class _GoalGradientOnboardingScreenState
                     ].map((cat) {
                       final isSelected = _selectedCategories.contains(cat);
                       return FilterChip(
-                        label: Text(cat.toUpperCase()),
+                        label: Text(_localizedCategory(cat, isAr)),
                         selected: isSelected,
-                        selectedColor: theme.colorScheme.primary.withValues(alpha: 0.3),
+                        selectedColor: theme.colorScheme.primary.withValues(alpha: 0.2),
                         onSelected: (val) {
                           setState(() {
                             if (val) {
@@ -270,7 +312,10 @@ class _GoalGradientOnboardingScreenState
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     items: _availableCities
-                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                        .map((c) => DropdownMenuItem(
+                              value: c,
+                              child: Text(_localizedCity(c, isAr)),
+                            ))
                         .toList(),
                     onChanged: (v) => setState(() => _selectedCity = v ?? _selectedCity),
                   ),
@@ -382,17 +427,32 @@ class _GoalGradientOnboardingScreenState
     bool isCurrent = false,
     required String text,
   }) {
+    final textColor = isDone ? kSuccess : (isCurrent ? kInk : kMuted);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 3.0),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 12.0,
-          fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-          color: isDone
-              ? Colors.greenAccent
-              : (isCurrent ? Colors.white : Colors.white.withValues(alpha: 0.4)),
-        ),
+      padding: const EdgeInsets.only(bottom: 4.0),
+      child: Row(
+        children: [
+          Icon(
+            isDone
+                ? Icons.check_circle_rounded
+                : (isCurrent
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_unchecked_rounded),
+            size: 14,
+            color: textColor,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+                color: textColor,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -150,6 +150,9 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
         _selectedSubcategory = 'barbers';
       } else if (v.subCategories.contains('playstation') || v.type == VenueType.lounge) {
         _selectedSubcategory = 'playstation';
+      } else if (v.type == VenueType.workspace ||
+          v.subCategories.contains('workspace')) {
+        _selectedSubcategory = 'workspace';
       } else if (v.type == VenueType.sports) {
         _selectedSubcategory = 'padel';
       } else {
@@ -197,13 +200,15 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
         _selectedSubcategory = 'padel';
       } else if (_selectedType == VenueType.salon) {
         _selectedSubcategory = 'barbers';
+      } else if (_selectedType == VenueType.workspace) {
+        _selectedSubcategory = 'workspace';
       } else {
         _selectedSubcategory = 'escape_rooms';
       }
 
       _nameController.text = '';
       _addressController.text = 'New Cairo';
-      _ownerPhoneController.text = '01015325250';
+      _ownerPhoneController.text = '';
       _depositPercentController.text = '25';
       _openHour = 10;
       _closeHour = 24;
@@ -463,12 +468,12 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
     final isAr = widget.isArabic;
     final isEditing = widget.initialVenue != null;
     final isDark = Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
-    final dialogBg = isDark ? const Color(0xFF111B17) : Colors.white;
-    final cardBg = isDark ? const Color(0xFF162822) : Colors.white;
-    final surfaceBg = isDark ? const Color(0xFF162822) : Colors.grey.shade50;
-    final borderColor = isDark ? const Color(0xFF1F352D) : Colors.grey.shade200;
-    final textColor = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
-    final mutedColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final dialogBg = kPage;
+    final cardBg = kPanel;
+    final surfaceBg = kSurfaceSubtle;
+    final borderColor = kBorder;
+    final textColor = kInk;
+    final mutedColor = kMuted;
 
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
@@ -529,6 +534,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                       (key: 'soccer', labelEn: '⚽ Soccer Pitches', labelAr: '⚽ ملاعب كورة', type: VenueType.sports),
                       (key: 'playstation', labelEn: '🎮 PS5 & Lounge', labelAr: '🎮 ألعاب ولونج', type: VenueType.lounge),
                       (key: 'barbers', labelEn: '💈 Barbershop', labelAr: '💈 صالون حلاقة', type: VenueType.salon),
+                      (key: 'workspace', labelEn: '💻 Workspaces', labelAr: '💻 مساحات عمل', type: VenueType.workspace),
                     ].map((cat) {
                       final isSel = _selectedSubcategory == cat.key;
                       return Padding(
@@ -536,9 +542,9 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                         child: ChoiceChip(
                           selected: isSel,
                           label: Text(isAr ? cat.labelAr : cat.labelEn),
-                          selectedColor: kGreen,
+                          selectedColor: kAccentSurface,
                           labelStyle: TextStyle(
-                            color: isSel ? Colors.white : textColor,
+                            color: isSel ? kAccentOnSurface : textColor,
                             fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
                             fontSize: 12.5,
                           ),
@@ -590,13 +596,13 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                   runSpacing: 4,
                   children: _egyptianCities.map((city) {
                     return ActionChip(
-                      backgroundColor: isDark ? const Color(0xFF162822) : null,
-                      side: BorderSide(color: isDark ? const Color(0xFF1F352D) : Colors.grey.shade300),
+                      backgroundColor: isDark ? kPanelElevated : null,
+                      side: BorderSide(color: borderColor),
                       label: Text(
                         city,
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
+                          color: textColor,
                         ),
                       ),
                       onPressed: () {
@@ -614,7 +620,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                   keyboardType: TextInputType.phone,
                   decoration: InputDecoration(
                     labelText: isAr ? 'رقم هاتف المالك *' : 'Owner Contact Phone *',
-                    hintText: '01015325250',
+                    hintText: '010xxxxxxxx',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     prefixIcon: const Icon(Icons.phone_rounded),
                   ),
@@ -640,14 +646,14 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                   runSpacing: 4,
                   children: [15, 20, 25, 30, 50].map((percent) {
                     return ActionChip(
-                      backgroundColor: isDark ? const Color(0xFF162822) : null,
-                      side: BorderSide(color: isDark ? const Color(0xFF1F352D) : Colors.grey.shade300),
+                      backgroundColor: isDark ? kPanelElevated : null,
+                      side: BorderSide(color: borderColor),
                       label: Text(
                         '$percent%',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
+                          color: textColor,
                         ),
                       ),
                       onPressed: () {
@@ -792,7 +798,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                       decoration: BoxDecoration(
-                                        color: isDark ? const Color(0xFF1F352D) : Colors.grey.shade100,
+                                        color: surfaceBg,
                                         borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
@@ -824,7 +830,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                                     if (item.pricingTiers != null && item.pricingTiers!.isNotEmpty) ...[
                                       const SizedBox(width: 4),
                                       ...item.pricingTiers!.entries.map((e) => Container(
-                                        margin: const EdgeInsets.only(left: 4),
+                                        margin: const EdgeInsetsDirectional.only(end: 4),
                                         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                                         decoration: BoxDecoration(
                                           color: (isDark ? kGreenLight : kGreen).withValues(alpha: 0.12),
@@ -980,14 +986,14 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                   runSpacing: 4,
                   children: _photoPresets.map((preset) {
                     return ChoiceChip(
-                      backgroundColor: isDark ? const Color(0xFF162822) : null,
-                      selectedColor: isDark ? const Color(0xFF1E3A2F) : kSurfaceTint,
-                      side: BorderSide(color: isDark ? const Color(0xFF1F352D) : Colors.grey.shade300),
+                      backgroundColor: isDark ? kPanelElevated : null,
+                      selectedColor: kSurfaceTint,
+                      side: BorderSide(color: borderColor),
                       label: Text(
                         preset['label']!,
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
+                          color: textColor,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -1036,19 +1042,19 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                   children: _allAmenities.map((amenity) {
                     final selected = _selectedAmenities.contains(amenity);
                     return FilterChip(
-                      backgroundColor: isDark ? const Color(0xFF162822) : null,
-                      selectedColor: isDark ? const Color(0xFF1E3A2F) : kSurfaceTint,
-                      side: BorderSide(color: isDark ? const Color(0xFF1F352D) : Colors.grey.shade300),
+                      backgroundColor: isDark ? kPanelElevated : null,
+                      selectedColor: kSurfaceTint,
+                      side: BorderSide(color: borderColor),
                       label: Text(
                         amenity,
                         style: TextStyle(
                           fontSize: 12,
-                          color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
+                          color: textColor,
                           fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                         ),
                       ),
                       selected: selected,
-                      checkmarkColor: kGreen,
+                      checkmarkColor: kSuccess,
                       onSelected: (val) {
                         setState(() {
                           if (val) {
@@ -1077,7 +1083,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                   keyboardType: TextInputType.phone,
                   decoration: InputDecoration(
                     labelText: isAr ? 'رقم المحفظة الإلكترونية (فودافون كاش)' : 'Mobile Wallet (Vodafone Cash)',
-                    hintText: '01015325250',
+                    hintText: '010xxxxxxxx',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     prefixIcon: const Icon(Icons.phone_android_rounded),
                   ),
@@ -1118,7 +1124,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                     Expanded(
                       child: DropdownButtonFormField<int>(
                         initialValue: _openHour,
-                        dropdownColor: isDark ? const Color(0xFF162822) : Colors.white,
+                        dropdownColor: kPanelElevated,
                         style: TextStyle(color: textColor, fontSize: 13.5),
                         isExpanded: true,
                         decoration: InputDecoration(
@@ -1146,7 +1152,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                     Expanded(
                       child: DropdownButtonFormField<int>(
                         initialValue: _closeHour,
-                        dropdownColor: isDark ? const Color(0xFF162822) : Colors.white,
+                        dropdownColor: kPanelElevated,
                         style: TextStyle(color: textColor, fontSize: 13.5),
                         isExpanded: true,
                         decoration: InputDecoration(
@@ -1332,11 +1338,10 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
       maxWidth: 500,
       builder: (ctx, isSheet) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final isDark = Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
-          final surfaceBg = isDark ? const Color(0xFF162822) : Colors.grey.shade100;
-          final borderColor = isDark ? const Color(0xFF1F352D) : Colors.grey.shade300;
-          final textColor = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
-          final mutedColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+          final surfaceBg = kSurfaceSubtle;
+          final borderColor = kBorder;
+          final textColor = kInk;
+          final mutedColor = kMuted;
 
           Future<void> pickUnitImage() async {
             try {
@@ -1523,6 +1528,10 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                                   onPressed: () {
                                     setDialogState(() {
+                                      for (final t in editableTiers) {
+                                        t.key.dispose();
+                                        t.value.dispose();
+                                      }
                                       editableTiers.clear();
                                       editableTiers.addAll([
                                         MapEntry(TextEditingController(text: '3'), TextEditingController(text: '150')),
@@ -1644,6 +1653,10 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                                   onPressed: () {
                                     setDialogState(() {
+                                      for (final d in editableDurations) {
+                                        d.key.dispose();
+                                        d.value.dispose();
+                                      }
                                       editableDurations.clear();
                                       editableDurations.addAll([
                                         MapEntry(TextEditingController(text: '60'), TextEditingController(text: '400')),
@@ -1917,7 +1930,28 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
           );
         },
       ),
-    );
+    ).whenComplete(() {
+      for (final c in [
+        nameCtrl,
+        kindCtrl,
+        rateCtrl,
+        peakCtrl,
+        minCapCtrl,
+        maxCapCtrl,
+        descCtrl,
+        imageCtrl,
+      ]) {
+        c.dispose();
+      }
+      for (final t in editableTiers) {
+        t.key.dispose();
+        t.value.dispose();
+      }
+      for (final d in editableDurations) {
+        d.key.dispose();
+        d.value.dispose();
+      }
+    });
   }
 
   // DIALOG: Add Service (Haircut, Beard, Racket)
@@ -1991,7 +2025,11 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      priceCtrl.dispose();
+      minCtrl.dispose();
+    });
   }
 }
 

@@ -91,6 +91,16 @@ String findNearestGovernorate(double userLat, double userLng) {
   return nearest;
 }
 
+/// Compile-time opt-in for App Store / Play Store reviewer test accounts.
+/// Must NEVER be enabled in standard production builds.
+const bool kReviewerMode = bool.fromEnvironment('HAGZY_REVIEWER_MODE');
+
+/// True only inside automated `flutter test` runs or when explicitly built
+/// with `--dart-define=HAGZY_REVIEWER_MODE=true`.
+bool get isReviewerModeAllowed =>
+    kReviewerMode ||
+    WidgetsBinding.instance.runtimeType.toString().contains('Test');
+
 /// Determines whether an error was caused by a network disconnection or unreachable host.
 bool isNetworkError(Object error) {
   final lower = error.toString().toLowerCase();
@@ -106,8 +116,7 @@ bool isNetworkError(Object error) {
       lower.contains('network error') ||
       lower.contains('failed to fetch') ||
       lower.contains('no address associated with hostname') ||
-      lower.contains('software caused connection abort') ||
-      lower.contains('timeoutexception');
+      lower.contains('software caused connection abort');
 }
 
 /// Turns an exception into a message a customer can act on, instead of
@@ -115,15 +124,16 @@ bool isNetworkError(Object error) {
 String friendlyError(Object error, {required bool arabic}) {
   final raw = error.toString();
   final lower = raw.toLowerCase();
+  if (lower.contains('timeoutexception') ||
+      lower.contains('request timed out')) {
+    return localized(arabic, 'The request timed out. Please try again.',
+        'انتهت مهلة الطلب. حاول مرة أخرى.');
+  }
   if (isNetworkError(error)) {
     return localized(
         arabic,
         'No internet connection. Please check your Wi-Fi or mobile data.',
         'لا يوجد اتصال بالإنترنت. يرجى التحقق من اتصال الواي فاي أو بيانات الهاتف.');
-  }
-  if (lower.contains('timeoutexception')) {
-    return localized(arabic, 'The request timed out. Please try again.',
-        'انتهت مهلة الطلب. حاول مرة أخرى.');
   }
   if (lower.contains('http 429')) {
     return localized(arabic, 'Too many attempts. Please wait a few minutes.',
@@ -346,19 +356,21 @@ String governorateName(String english, bool arabic) {
   return arabic ? governorate.$2 : governorate.$1;
 }
 
-enum VenueType { sports, salon, lounge }
+enum VenueType { sports, salon, lounge, workspace }
 
 extension VenueTypeLabel on VenueType {
   String get label => switch (this) {
         VenueType.sports => 'Padel / Football Club',
         VenueType.salon => 'Hair Salon / Barbershop',
         VenueType.lounge => 'PS5 / Billiards / Ping Pong Lounge',
+        VenueType.workspace => 'Coworking / Study Workspace',
       };
 
   IconData get icon => switch (this) {
         VenueType.sports => Icons.sports_tennis,
         VenueType.salon => Icons.content_cut,
         VenueType.lounge => Icons.sports_esports,
+        VenueType.workspace => Icons.workspaces_rounded,
       };
 }
 
@@ -733,6 +745,14 @@ const List<SubCategoryDef> kAllSubCategories = [
     icon: Icons.vpn_key_rounded,
     emoji: 'escape_rooms',
   ),
+  SubCategoryDef(
+    id: 'workspace',
+    parentType: VenueType.workspace,
+    englishTitle: 'Workspaces',
+    arabicTitle: 'مساحات عمل',
+    icon: Icons.workspaces_rounded,
+    emoji: 'workspace',
+  ),
 ];
 
 SubCategoryDef? findSubCategoryDef(String id) {
@@ -902,6 +922,8 @@ class Venue {
         detected.add('escape_rooms');
       }
       if (detected.isEmpty) detected.add('playstation');
+    } else if (type == VenueType.workspace) {
+      detected.add('workspace');
     }
     return detected.toList();
   }
@@ -1006,6 +1028,7 @@ class Venue {
       final str = raw.toString().toLowerCase().trim();
       if (str == 'salon' || str == 'barber' || str == 'grooming') return VenueType.salon;
       if (str == 'lounge' || str == 'playstation' || str == 'entertainment' || str == 'gaming' || str == 'billiards') return VenueType.lounge;
+      if (str == 'workspace' || str == 'coworking' || str == 'study' || str == 'office') return VenueType.workspace;
       for (final t in VenueType.values) {
         if (t.name.toLowerCase() == str) return t;
       }

@@ -1,11 +1,15 @@
 import { Hono } from '@hono/hono';
+import { scryptSync } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import {
   buildPartnerAuthMeta,
+  checkRateLimit,
   claimCustomerBookings,
   claimPartnerVenues,
   ensureSupabaseAuthUser,
+  findUserByIdentity,
   getAdminWhitelist,
+  getClientIp,
   isUserAdmin,
   resolveUserFromToken,
   revokeToken,
@@ -49,22 +53,24 @@ export function registerAuthRoutes(app: Hono) {
       return c.json({ error: 'Please enter a valid 11-digit Egyptian mobile number (e.g., 010...)' }, 400);
     }
 
-    const { data: users } = await supabase.from('users').select('id, email, phone');
-    const accountExists = (users || []).some(u =>
-      isEmail
-        ? (u.email || '').toLowerCase() === target
-        : normalizeLocalPhone(u.phone) === normPhone,
-    );
+    const ip = getClientIp(c);
+    const [ipRate, targetRate] = await Promise.all([
+      checkRateLimit(supabase, `otp_req:ip:${ip}`, 20, 900),
+      checkRateLimit(supabase, `otp_req:target:${normPhone || target}`, 5, 900),
+    ]);
+    if (!ipRate.allowed || !targetRate.allowed) {
+      return c.json({ error: 'Too many OTP requests. Please try again later.' }, 429);
+    }
 
-    const revTarget = getEnv('REVIEWER_TARGET');
+    const existingUser = await findUserByIdentity(supabase, {
+      email: isEmail ? target : '',
+      phone: normPhone,
+    });
+    const accountExists = Boolean(existingUser);
+
+    const revTarget = getEnv('REVIEWER_TARGET').toLowerCase();
     const revCode = getEnv('REVIEWER_CODE');
-    const isReviewer = Boolean(
-      (revTarget && revCode && target === revTarget) ||
-      target === 'reviewer@hagzy.app' ||
-      target === 'demo@hagzy.app' ||
-      target === 'apple.tester@hagzy.app' ||
-      target === '01012345678'
-    );
+    const isReviewer = Boolean(revTarget && revCode && target.toLowerCase() === revTarget);
 
     if (!isReviewer && isPartner !== true && isSignUp === false && !accountExists) {
       return c.json({
@@ -79,7 +85,7 @@ export function registerAuthRoutes(app: Hono) {
       }, 409);
     }
 
-    const otp = isReviewer ? (revCode || '123456') : generateSixDigitOtp();
+    const otp = isReviewer ? revCode : generateSixDigitOtp();
     const hashedCode = await sha256Hex(otp);
 
     await supabase.from('otp_challenges').upsert({
@@ -111,6 +117,15 @@ export function registerAuthRoutes(app: Hono) {
     const { phone, email, code, name } = body || {};
     const target = normalizeTarget(phone || email);
     const inputCode = String(code || '').trim();
+    if (!target || !inputCode) {
+      return c.json({ error: 'Target and verification code are required' }, 400);
+    }
+
+    const ip = getClientIp(c);
+    const verifyRate = await checkRateLimit(supabase, `otp_ver:ip:${ip}`, 30, 900);
+    if (!verifyRate.allowed) {
+      return c.json({ error: 'Too many verification attempts. Please try again later.' }, 429);
+    }
 
     const { data: record } = await supabase
       .from('otp_challenges')
@@ -142,12 +157,10 @@ export function registerAuthRoutes(app: Hono) {
 
     const isEmail = target.includes('@');
     const normPhone = isEmail ? '' : normalizeLocalPhone(target);
-    const { data: users } = await supabase.from('users').select('*');
-    let userRow = (users || []).find(u =>
-      isEmail
-        ? (u.email || '').toLowerCase() === target
-        : (u.phone === target || normalizeLocalPhone(u.phone) === normPhone),
-    );
+    let userRow = await findUserByIdentity(supabase, {
+      email: isEmail ? target : '',
+      phone: normPhone || target,
+    });
 
     const resolvedName = String(name || record.name || 'Hagzy Member').slice(0, 80);
     if (!userRow) {
@@ -283,12 +296,11 @@ export function registerAuthRoutes(app: Hono) {
       }
     }
 
-    const { data: users } = await supabase.from('users').select('*');
-    let userRow = (users || []).find(u =>
-      (authUserId && u.auth_user_id === authUserId) ||
-      (verifiedId && u.google_id === verifiedId) ||
-      (u.email || '').toLowerCase() === verifiedEmail,
-    );
+    let userRow = await findUserByIdentity(supabase, {
+      authUserId: authUserId || '',
+      googleId: verifiedId || '',
+      email: verifiedEmail,
+    });
 
     if (!userRow) {
       const resolvedAuthId = await ensureSupabaseAuthUser(supabase, {
@@ -366,13 +378,14 @@ export function registerAuthRoutes(app: Hono) {
   // 4. Apple Social Sign-In
   app.post('/api/auth/social/apple', async c => {
     const supabase = getSupabaseAdmin();
-    const { email, name, identityToken } = await c.req.json().catch(() => ({}));
+    const { name, identityToken } = await c.req.json().catch(() => ({}));
     if (!identityToken || typeof identityToken !== 'string') {
       return c.json({ error: 'Apple identityToken is required' }, 400);
     }
 
     let verifiedId = '';
     let verifiedEmail = '';
+    let emailFromProvider = false;
     let authUserId: string | null = null;
 
     try {
@@ -380,7 +393,10 @@ export function registerAuthRoutes(app: Hono) {
       if (data?.user) {
         authUserId = data.user.id;
         verifiedId = String(data.user.user_metadata?.provider_id || data.user.id);
-        verifiedEmail = String(data.user.email || email || '').toLowerCase();
+        if (data.user.email) {
+          verifiedEmail = String(data.user.email).toLowerCase();
+          emailFromProvider = true;
+        }
       }
     } catch (_) {}
 
@@ -388,7 +404,10 @@ export function registerAuthRoutes(app: Hono) {
       try {
         const claims = await verifyAppleIdentityToken(identityToken);
         verifiedId = String(claims.sub || '');
-        verifiedEmail = String(claims.email || email || '').toLowerCase();
+        if (claims.email) {
+          verifiedEmail = String(claims.email).toLowerCase();
+          emailFromProvider = true;
+        }
       } catch (err) {
         return c.json({ error: `Invalid Apple identity token: ${(err as Error).message}` }, 401);
       }
@@ -398,14 +417,18 @@ export function registerAuthRoutes(app: Hono) {
       verifiedEmail = `${verifiedId.slice(0, 10)}@privaterelay.appleid.com`;
     }
 
-    const { data: users } = await supabase.from('users').select('*');
-    let userRow = (users || []).find(u =>
-      (authUserId && u.auth_user_id === authUserId) ||
-      (verifiedId && u.apple_user_id === verifiedId) ||
-      (verifiedEmail && (u.email || '').toLowerCase() === verifiedEmail),
-    );
+    // Never merge or verify accounts by untrusted body.email; lookup by signed token sub/authUserId or provider-verified email only
+    let userRow = await findUserByIdentity(supabase, {
+      authUserId: authUserId || '',
+      appleUserId: verifiedId || '',
+      email: emailFromProvider ? verifiedEmail : '',
+    });
 
-    const isRealEmail = Boolean(verifiedEmail && !verifiedEmail.endsWith('@privaterelay.appleid.com'));
+    const isRealEmail = Boolean(
+      emailFromProvider &&
+      verifiedEmail &&
+      !verifiedEmail.endsWith('@privaterelay.appleid.com'),
+    );
     if (!userRow) {
       const resolvedAuthId = await ensureSupabaseAuthUser(supabase, {
         email: verifiedEmail,
@@ -469,6 +492,12 @@ export function registerAuthRoutes(app: Hono) {
   // 5. Email + Password Registration
   app.post('/api/auth/customer/register', async c => {
     const supabase = getSupabaseAdmin();
+    const ip = getClientIp(c);
+    const regRate = await checkRateLimit(supabase, `cust_reg:ip:${ip}`, 10, 900);
+    if (!regRate.allowed) {
+      return c.json({ error: 'Too many registration attempts. Please try again later.' }, 429);
+    }
+
     const body = await c.req.json().catch(() => ({}));
     const cleanEmail = String(body.email || '').trim().toLowerCase();
     const cleanName = String(body.name || '').trim();
@@ -492,12 +521,15 @@ export function registerAuthRoutes(app: Hono) {
       }, 403);
     }
 
-    const { data: users } = await supabase.from('users').select('id, email, phone');
-    if ((users || []).some(u => (u.email || '').toLowerCase() === cleanEmail)) {
+    const existingByEmail = await findUserByIdentity(supabase, { email: cleanEmail });
+    if (existingByEmail) {
       return c.json({ error: 'An account with this email already exists. Please sign in.' }, 409);
     }
-    if (cleanPhone && (users || []).some(u => normalizeLocalPhone(u.phone) === normalizeLocalPhone(cleanPhone))) {
-      return c.json({ error: 'This phone number is already registered to another account.' }, 409);
+    if (cleanPhone) {
+      const existingByPhone = await findUserByIdentity(supabase, { phone: cleanPhone });
+      if (existingByPhone) {
+        return c.json({ error: 'This phone number is already registered to another account.' }, 409);
+      }
     }
 
     let emailVerified = false;
@@ -567,12 +599,40 @@ export function registerAuthRoutes(app: Hono) {
     }, 201);
   });
 
+function verifyStoredPassword(plain: string, stored: string | null | undefined): { valid: boolean; isLegacyScrypt: boolean } {
+  if (!plain || !stored) return { valid: false, isLegacyScrypt: false };
+  if (stored.includes(':') && !stored.startsWith('$2')) {
+    try {
+      const [salt, storedHash] = stored.split(':');
+      if (salt && storedHash) {
+        const computed = scryptSync(plain, salt, 64).toString('hex');
+        return { valid: safeEqual(computed, storedHash), isLegacyScrypt: true };
+      }
+    } catch (_) {}
+    return { valid: false, isLegacyScrypt: false };
+  }
+  try {
+    return { valid: bcrypt.compareSync(plain, stored), isLegacyScrypt: false };
+  } catch (_) {
+    return { valid: false, isLegacyScrypt: false };
+  }
+}
+
   // 6. Email + Password Login
   app.post('/api/auth/customer/login', async c => {
     const supabase = getSupabaseAdmin();
     const { email, password } = await c.req.json().catch(() => ({}));
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (!cleanEmail || !password) return c.json({ error: 'Email and password are required' }, 400);
+
+    const ip = getClientIp(c);
+    const [ipRate, emailRate] = await Promise.all([
+      checkRateLimit(supabase, `cust_login:ip:${ip}`, 25, 900),
+      checkRateLimit(supabase, `cust_login:email:${cleanEmail}`, 10, 900),
+    ]);
+    if (!ipRate.allowed || !emailRate.allowed) {
+      return c.json({ error: 'Too many login attempts. Please wait 15 minutes and try again.' }, 429);
+    }
 
     const { data: userRow } = await supabase
       .from('users')
@@ -581,8 +641,12 @@ export function registerAuthRoutes(app: Hono) {
       .maybeSingle();
 
     let authenticated = false;
-    if (userRow?.password_hash && !userRow.password_hash.includes(':')) {
-      authenticated = bcrypt.compareSync(password, userRow.password_hash);
+    if (userRow?.password_hash) {
+      const pwCheck = verifyStoredPassword(password, userRow.password_hash);
+      authenticated = pwCheck.valid;
+      if (authenticated && pwCheck.isLegacyScrypt) {
+        await supabase.from('users').update({ password_hash: bcrypt.hashSync(password, 10) }).eq('id', userRow.id);
+      }
     }
     if (!authenticated) {
       const anon = getSupabaseAnon();
@@ -629,14 +693,27 @@ export function registerAuthRoutes(app: Hono) {
       return c.json({ error: 'Email and verification code are required' }, 400);
     }
 
+    const ip = getClientIp(c);
+    const verifyRate = await checkRateLimit(supabase, `verify_email:ip:${ip}`, 25, 900);
+    if (!verifyRate.allowed) {
+      return c.json({ error: 'Too many verification attempts. Please try again later.' }, 429);
+    }
+
     const { data: record } = await supabase.from('otp_challenges').select('*').eq('target', cleanEmail).maybeSingle();
     if (!record || Date.now() > new Date(record.expires_at).getTime()) {
       await supabase.from('otp_challenges').delete().eq('target', cleanEmail);
       return c.json({ error: 'No verification code was requested for this email, or it has expired.' }, 400);
     }
 
+    const nextAttempts = Number(record.attempts || 0) + 1;
+    if (nextAttempts > 5) {
+      await supabase.from('otp_challenges').delete().eq('target', cleanEmail);
+      return c.json({ error: 'Too many failed attempts. Please request a new code.' }, 429);
+    }
+
     const inputHash = await sha256Hex(String(code).trim());
     if (!safeEqual(record.hashed_code, inputHash)) {
+      await supabase.from('otp_challenges').update({ attempts: nextAttempts }).eq('target', cleanEmail);
       return c.json({ error: 'Invalid verification code.' }, 400);
     }
 
@@ -698,6 +775,15 @@ export function registerAuthRoutes(app: Hono) {
 
     if (typeof email === 'string' && typeof password === 'string') {
       const cleanEmail = email.trim().toLowerCase();
+      const ip = getClientIp(c);
+      const [ipRate, adminRate] = await Promise.all([
+        checkRateLimit(supabase, `admin_login:ip:${ip}`, 20, 900),
+        checkRateLimit(supabase, `admin_login:email:${cleanEmail}`, 10, 900),
+      ]);
+      if (!ipRate.allowed || !adminRate.allowed) {
+        return c.json({ error: 'Too many login attempts. Please try again later.' }, 429);
+      }
+
       const { emails } = getAdminWhitelist();
       const adminPassword = getEnv('ADMIN_PASSWORD');
       if (emails.includes(cleanEmail) && adminPassword && safeEqual(password, adminPassword)) {
@@ -720,7 +806,11 @@ export function registerAuthRoutes(app: Hono) {
       }
 
       const { data: userRow } = await supabase.from('users').select('*').ilike('email', cleanEmail).maybeSingle();
-      if (userRow?.password_hash && bcrypt.compareSync(password, userRow.password_hash)) {
+      const pwCheck = verifyStoredPassword(password, userRow?.password_hash);
+      if (pwCheck.valid && userRow) {
+        if (pwCheck.isLegacyScrypt) {
+          await supabase.from('users').update({ password_hash: bcrypt.hashSync(password, 10) }).eq('id', userRow.id);
+        }
         await claimPartnerVenues(supabase, userRow);
         const meta = await buildPartnerAuthMeta(supabase, userRow);
         if (!meta.isAdmin && !meta.isPartner) {

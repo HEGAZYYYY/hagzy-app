@@ -57,8 +57,8 @@ class LossAversionExitDialog extends StatelessWidget {
         : 'Release $slotTimeFormatted at $venueName?';
 
     final socialProof = isArabic
-        ? '$recentViewersCount أشخاص تصفحوا هذا الميعاد مؤخراً. بمجرد الرجوع قد يحجزه شخص آخر فوراً.'
-        : '$recentViewersCount other people viewed this slot recently. Once released, someone else may book it instantly.';
+        ? 'مغادرة هذه الشاشة الآن تحرّر الميعاد ($slotTimeFormatted في $venueName) فوراً ليتمكن الآخرون من حجزه.'
+        : 'Leaving now releases $slotTimeFormatted at $venueName immediately so others can book it.';
 
     return HagzyModalCard(
       isSheet: isSheet,

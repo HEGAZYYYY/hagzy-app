@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 class HagzySmartImage extends StatelessWidget {
@@ -12,6 +13,22 @@ class HagzySmartImage extends StatelessWidget {
     this.errorWidget,
     this.loadingBuilder,
   });
+
+  static final Map<String, Uint8List> _base64Cache = {};
+  static const int _maxCacheEntries = 48;
+
+  static Uint8List? _decodeDataUrl(String dataUrl) {
+    final existing = _base64Cache[dataUrl];
+    if (existing != null) return existing;
+    final commaIdx = dataUrl.indexOf(',');
+    if (commaIdx == -1) return null;
+    final bytes = base64Decode(dataUrl.substring(commaIdx + 1));
+    if (_base64Cache.length >= _maxCacheEntries) {
+      _base64Cache.remove(_base64Cache.keys.first);
+    }
+    _base64Cache[dataUrl] = bytes;
+    return bytes;
+  }
 
   final String imageUrl;
   final BoxFit fit;
@@ -29,15 +46,14 @@ class HagzySmartImage extends StatelessWidget {
     }
     if (trimmed.startsWith('data:image')) {
       try {
-        final commaIdx = trimmed.indexOf(',');
-        if (commaIdx != -1) {
-          final base64Str = trimmed.substring(commaIdx + 1);
-          final bytes = base64Decode(base64Str);
+        final bytes = _decodeDataUrl(trimmed);
+        if (bytes != null) {
           return Image.memory(
             bytes,
             fit: fit,
             width: width,
             height: height,
+            cacheWidth: cacheWidth,
             errorBuilder: (_, __, ___) => errorWidget ?? const SizedBox.shrink(),
           );
         }

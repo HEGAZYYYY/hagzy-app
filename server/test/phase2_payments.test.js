@@ -147,7 +147,13 @@ test('ROUTE PARITY: Fawry reference number generation works and extends hold', a
   assert.equal(bRes.status, 200);
   const bookingId = bRes.json.booking.id;
 
+  const unauthFawry = await call('POST', `/api/bookings/${bookingId}/fawry-reference`, {
+    body: { customerName: 'Fawry Customer', phone: '01012345678' },
+  });
+  assert.equal(unauthFawry.status, 401);
+
   const fawryRes = await call('POST', `/api/bookings/${bookingId}/fawry-reference`, {
+    token: custToken,
     body: { customerName: 'Fawry Customer', phone: '01012345678' },
   });
   assert.equal(fawryRes.status, 200);

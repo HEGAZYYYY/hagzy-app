@@ -38,9 +38,10 @@ Guest Browsing & Account Deletion:
 * **Bundle Identifier (iOS):** `com.hagzy.app`
 * **Application ID (Android):** `com.hagzy.app`
 * **Version:** `1.0.0+1` (`pubspec.yaml`)
-* **Privacy Policy URL:** `https://hagzy.app/privacy` (hosted from `web/privacy.html`)
-* **Terms of Service URL:** `https://hagzy.app/terms` (hosted from `web/terms.html`)
-* **Account Deletion URL (Google Play Data Safety):** `https://hagzy.app/delete-account` (hosted from `web/delete-account.html`) + in-app deletion inside **Profile → Delete Account & Personal Data**
+* **Privacy Policy URL:** `https://hagzy.shop/privacy.html` (clean `/privacy` rewrite also in `render.yaml`)
+* **Terms of Service URL:** `https://hagzy.shop/terms.html` (clean `/terms` rewrite also in `render.yaml`)
+* **Account Deletion URL (Google Play Data Safety):** `https://hagzy.shop/delete-account.html` (clean `/delete-account` rewrite also in `render.yaml`) + in-app deletion inside **Profile → Delete Account & Personal Data**
+* **Support Email Check:** Verify your Hostinger mailbox/alias (`support@hagzy.shop` has active MX records; `hagzy.app` currently has no MX records and points to a parked IP) before entering `support@` in store consoles.
 * **iOS Privacy Manifest:** `ios/Runner/PrivacyInfo.xcprivacy` (declares `UserDefaults` `CA92.1` + linked Name/Email/Phone + unlinked Coarse Location; `NSPrivacyTracking = false`)
 * **iOS Export Compliance:** `ITSAppUsesNonExemptEncryption = false`
 
@@ -54,27 +55,53 @@ Guest Browsing & Account Deletion:
 
 ## 3. 🤖 Upload to Google Play Console (Android `.aab`)
 
-### Build the Signed Production App Bundle locally
+### Option A: Automated CI Upload via GitHub Actions (Recommended)
+This repo includes [`.github/workflows/android-playstore.yml`](.github/workflows/android-playstore.yml) to verify all tests, build a release-signed `.aab` (`-PrequireReleaseSigning=true`), verify the signature with `jarsigner`, and upload directly to Google Play Console (`internal`, `alpha`, `beta`, or `production`).
+
+#### One-Time Setup for Automated Google Play Uploads
+1. **Create a Google Play Service Account JSON:**
+   - Open [Google Cloud Console](https://console.cloud.google.com/) → select/create your project → enable **Google Play Android Developer API**.
+   - Go to **IAM & Admin → Service Accounts → Create Service Account** → create a **JSON key** (`play-service-account.json`).
+   - Open [Google Play Console](https://play.google.com/console) → **Users and permissions → Invite new users** → paste the service account email (`...@...iam.gserviceaccount.com`) and grant **Release apps to testing tracks / production** permissions for **Hagzy (`com.hagzy.app`)**.
+   - **Important:** Your very first `.aab` upload for a brand-new app must usually be uploaded manually once in Play Console (`Internal testing` or `Closed testing`) before Google Play Developer API allows programmatic uploads.
+2. **Encode your existing upload keystore on Windows PowerShell:**
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("android\app\upload-keystore.jks")) | Set-Clipboard
+   ```
+3. **Add the 5 GitHub Repository Secrets** (`Settings → Secrets and variables → Actions`):
+   | Secret Name | Value |
+   | :--- | :--- |
+   | `ANDROID_KEYSTORE_BASE64` | Base64 of `android/app/upload-keystore.jks` |
+   | `ANDROID_KEY_ALIAS` | `upload` (from `android/key.properties`) |
+   | `ANDROID_KEY_PASSWORD` | Key password from `android/key.properties` |
+   | `ANDROID_STORE_PASSWORD` | Keystore password from `android/key.properties` |
+   | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Full JSON content of `play-service-account.json` |
+4. **Trigger the Upload:**
+   - GitHub → **Actions → Upload Android to Google Play Console → Run workflow** (`main` branch).
+   - Start with `track: internal` and `release_status: draft` (or `completed` for immediate tester rollout).
+
+### Option B: Build the Signed Production App Bundle locally
 `android/key.properties` and `android/app/upload-keystore.jks` are already configured locally (and excluded from Git).
 
 ```powershell
 flutter build appbundle --release `
+  --android-project-arg=requireReleaseSigning=true `
   --dart-define=HAGZY_API_URL=https://qgimngblsrfgzavuxpde.supabase.co/functions/v1/hagzy-api
 ```
 
-Output file to upload:
+Output file to upload manually:
 `build/app/outputs/bundle/release/app-release.aab`
 
 ### Upload Steps in Google Play Console
 1. Open [Google Play Console](https://play.google.com/console) → select **Hagzy** (`com.hagzy.app`).
-2. Go to **Test and release → Production** (or **Closed testing / Internal testing** first) → **Create new release**.
+2. Go to **Test and release → Internal testing** (or **Closed testing** for new personal accounts' 12-tester / 14-day rule, then **Production**) → **Create new release**.
 3. Upload `build/app/outputs/bundle/release/app-release.aab` (enable Play App Signing if prompted on first upload).
 4. Add Release Name (`1.0.0 (1)`) and release notes.
 5. Under **Policy and programs → App content**, confirm:
-   - **Privacy Policy URL**
-   - **App Access** (paste the Reviewer Notes from Section 1)
-   - **Data Safety** (Name, Email, Phone, Approximate Location; Account deletion available in-app & via web)
-   - **Content Rating**, **Target Audience**, and **Ads** (`No ads`)
+   - **Privacy Policy URL:** `https://hagzy.shop/privacy.html`
+   - **App Access:** paste the Reviewer Notes from Section 1 (`reviewer@hagzy.app` / `123456`)
+   - **Data Safety:** Name, Email, Phone, Approximate Location; Account deletion URL `https://hagzy.shop/delete-account.html` + in-app deletion
+   - **Content Rating**, **Target Audience** (`16+ / 18+`), and **Ads** (`No ads`)
 6. Click **Save → Next → Send for review**.
 
 ---
@@ -129,8 +156,9 @@ In GitHub (`HEGAZYYYY/hagzy-app`) → **Settings → Secrets and variables → A
 ---
 
 ## 5. 🧪 Quality & Verification Baseline
+* `node scripts/release_preflight.mjs --full`: unified preflight + full test/analyze/parity gate
 * `flutter analyze`: **0 issues**
-* `flutter test`: **107 / 107 passing** (including WCAG AA dark-mode contrast checks, responsive LTR/RTL viewport checks, adaptive modal tests, and reviewer login + account deletion tests)
-* `npm test --prefix server`: **49 / 49 passing**
-* `node scripts/check_route_parity.js`: **37 / 37 client routes verified**
+* `flutter test`: **120 / 120 passing** (including WCAG AA dark-mode contrast checks, responsive LTR/RTL viewport checks, adaptive modal tests, and reviewer login + account deletion tests)
+* `npm test --prefix server`: **50 / 50 passing**
+* `node scripts/check_route_parity.js`: **49 / 49 client routes verified**
 * Legacy `AlertDialog(` count in `lib/`: **0**

@@ -137,13 +137,32 @@ class HagzyApp extends StatelessWidget {
             ),
             onGenerateRoute: (settings) {
               final uri = Uri.tryParse(settings.name ?? '');
-              if (uri != null && uri.pathSegments.isNotEmpty && uri.pathSegments[0] == 'venue') {
-                final venueId = uri.pathSegments.length > 1 ? uri.pathSegments[1] : null;
+              if (uri != null &&
+                  uri.pathSegments.isNotEmpty &&
+                  uri.pathSegments[0] == 'venue') {
+                final venueId =
+                    uri.pathSegments.length > 1 ? uri.pathSegments[1] : null;
                 return hagzyPageRoute(
                   builder: (context) => HagzyHome(
                     adminMode: adminMode || _isWebPortalPath,
                     initialMode: initialMode,
                     initialVenueId: venueId,
+                  ),
+                  settings: settings,
+                );
+              }
+              if (uri != null &&
+                  ((uri.pathSegments.isNotEmpty &&
+                          (uri.pathSegments[0] == 'partner' ||
+                              uri.pathSegments[0] == 'admin')) ||
+                      (uri.queryParameters['scanBooking']?.isNotEmpty ??
+                          false))) {
+                return hagzyPageRoute(
+                  builder: (context) => HagzyHome(
+                    adminMode: true,
+                    initialMode: initialMode,
+                    initialScanBookingId: uri.queryParameters['scanBooking'],
+                    initialScanSig: uri.queryParameters['sig'],
                   ),
                   settings: settings,
                 );
@@ -183,6 +202,15 @@ class _HagzyHomeState extends State<HagzyHome> {
   Timer? _expiredBookingTimer;
   Timer? _paymentPollingTimer;
   Timer? _liveSyncTimer;
+  Timer? _realtimeDebounceTimer;
+  bool _isSyncingBookings = false;
+  ({
+    Venue venue,
+    VenueItem item,
+    DateTime? start,
+    int? headcount,
+    int? durationMinutes,
+  })? _pendingBookingDraft;
   StreamSubscription<AuthState>? _supabaseAuthSub;
   RealtimeChannel? _realtimeChannel;
   static bool get _isTestRuntime => WidgetsBinding.instance.runtimeType
@@ -257,10 +285,32 @@ class _HagzyHomeState extends State<HagzyHome> {
       final segments = Uri.base.pathSegments;
       if (segments.length >= 2 && segments[0] == 'venue') {
         _targetVenueId = segments[1];
+      } else if (Uri.base.fragment.isNotEmpty) {
+        final normalizedFrag =
+            Uri.base.fragment.startsWith('/') ? Uri.base.fragment : '/${Uri.base.fragment}';
+        final fragUri = Uri.tryParse(normalizedFrag);
+        if (fragUri != null) {
+          if (fragUri.pathSegments.length >= 2 &&
+              fragUri.pathSegments[0] == 'venue') {
+            _targetVenueId = fragUri.pathSegments[1];
+          }
+          _pendingScanBookingId ??= fragUri.queryParameters['scanBooking'];
+          _pendingScanSig ??= fragUri.queryParameters['sig'];
+        }
       }
+      _targetVenueId ??= Uri.base.queryParameters['venue'];
     }
+    _pendingScanBookingId ??=
+        kIsWeb ? Uri.base.queryParameters['scanBooking'] : null;
+    _pendingScanSig ??= kIsWeb ? Uri.base.queryParameters['sig'] : null;
     _mode = widget.initialMode ?? (widget.adminMode ? 'adminLogin' : 'customer');
-    if (kDebugMode && kDemoLogin) {
+    if (_targetVenueId != null &&
+        _targetVenueId!.isNotEmpty &&
+        !widget.adminMode &&
+        !_customerSignedIn) {
+      _browsingAsGuest = true;
+    }
+    if (isReviewerModeAllowed && kDemoLogin) {
       _customerSignedIn = true;
       _savedCustomerId = 'demo_customer';
       _savedCustomerName = 'Demo User';
@@ -269,6 +319,18 @@ class _HagzyHomeState extends State<HagzyHome> {
     }
     _load();
     _initSupabaseAuthAndRealtime();
+  }
+
+  void _scheduleRealtimeRefresh({
+    bool refreshVenues = false,
+    bool refreshBookings = false,
+  }) {
+    _realtimeDebounceTimer?.cancel();
+    _realtimeDebounceTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (!mounted) return;
+      if (refreshVenues) unawaited(_refreshVenuesFromApi());
+      if (refreshBookings) unawaited(_pollPendingBookingsLiveSync());
+    });
   }
 
   void _initSupabaseAuthAndRealtime() {
@@ -300,13 +362,13 @@ class _HagzyHomeState extends State<HagzyHome> {
             event: PostgresChangeEvent.all,
             schema: 'public',
             table: 'venues',
-            callback: (_) => unawaited(_refreshVenuesFromApi()),
+            callback: (_) => _scheduleRealtimeRefresh(refreshVenues: true),
           )
           .onPostgresChanges(
             event: PostgresChangeEvent.all,
             schema: 'public',
             table: 'bookings',
-            callback: (_) => unawaited(_pollPendingBookingsLiveSync()),
+            callback: (_) => _scheduleRealtimeRefresh(refreshBookings: true),
           )
           .subscribe();
     } catch (e) {
@@ -370,14 +432,21 @@ class _HagzyHomeState extends State<HagzyHome> {
         walletBalance: walletBalance,
         isAdmin: isAdmin,
       );
-    } catch (_) {
-      if (mounted && email.isNotEmpty && !_customerSignedIn) {
+    } catch (e) {
+      if (mounted && _isTestRuntime && email.isNotEmpty && !_customerSignedIn) {
         await _handleCustomerSignIn(
           name: name,
           email: email,
           phone: user.phone ?? '',
           token: session.accessToken,
         );
+      } else {
+        try {
+          await supabaseClientOrNull?.auth.signOut();
+        } catch (_) {}
+        if (mounted) {
+          _message(friendlyError(e, arabic: _language == 'AR'), error: true);
+        }
       }
     }
   }
@@ -427,9 +496,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         final index = result.indexWhere((v) =>
             v.id == venue.id ||
             v.name.trim().toLowerCase() == venue.name.trim().toLowerCase());
-        if (index >= 0) {
-          result[index] = venue;
-        } else {
+        if (index < 0) {
           result.add(venue);
         }
       }
@@ -601,6 +668,7 @@ class _HagzyHomeState extends State<HagzyHome> {
     _expiredBookingTimer?.cancel();
     _paymentPollingTimer?.cancel();
     _liveSyncTimer?.cancel();
+    _realtimeDebounceTimer?.cancel();
     _supabaseAuthSub?.cancel();
     if (_realtimeChannel != null) {
       try {
@@ -612,6 +680,11 @@ class _HagzyHomeState extends State<HagzyHome> {
     _passwordController.dispose();
     _adminPhoneController.dispose();
     _adminOtpController.dispose();
+    _partnerOwnerNameController.dispose();
+    _partnerVenueNameController.dispose();
+    _partnerCityController.dispose();
+    _partnerAddressController.dispose();
+    _partnerNotesController.dispose();
     super.dispose();
   }
 
@@ -752,37 +825,20 @@ class _HagzyHomeState extends State<HagzyHome> {
     return msg;
   }
 
-  Future<void> _openOwnerWorkspaceDirectly() async {
-    _savedCustomerIsAdmin = true;
-    _savedUserRole = 'owner';
-    _savedPartnerStatus = 'approved';
-    _loginError = null;
-    final ownerEmail = _savedCustomerEmail.isNotEmpty ? _savedCustomerEmail : 'mohamedhegazypc11@gmail.com';
-    final ownerPhone = _savedCustomerPhone.isNotEmpty ? _savedCustomerPhone : '01015325250';
-    await _saveCustomerProfile(
-      name: _savedCustomerName.isNotEmpty ? _savedCustomerName : 'Platform Owner',
-      email: ownerEmail,
-      phone: ownerPhone,
-      isSignedIn: true,
-      token: _adminToken ?? _customerToken ?? 'local-owner-session',
-    );
-    await _switchToAdminPortal();
-  }
-
   bool get _isReviewerSession =>
-      _isReviewerAccount(_savedCustomerEmail, _customerToken) ||
-      _isReviewerAccount(_savedCustomerEmail, _adminToken);
+      isReviewerModeAllowed &&
+      (_isReviewerAccount(_savedCustomerEmail, _customerToken) ||
+          _isReviewerAccount(_savedCustomerEmail, _adminToken));
 
   static bool _isReviewerIdentifier(String raw) {
+    if (!isReviewerModeAllowed) return false;
     final trimmed = raw.trim().toLowerCase();
     return _isReviewerAccount(trimmed, null) ||
         normalizeEgyptPhone(trimmed) == '01012345678';
   }
 
   bool get _isSingularPartner {
-    if (_savedCustomerEmail.trim().toLowerCase() == 'mohamedhegazypc11@gmail.com' ||
-        normalizeEgyptPhone(_savedCustomerPhone) == '01015325250' ||
-        _isReviewerSession ||
+    if (_isReviewerSession ||
         _savedCustomerIsAdmin ||
         _savedUserRole == 'owner') {
       return false;
@@ -794,10 +850,6 @@ class _HagzyHomeState extends State<HagzyHome> {
     if (_isReviewerSession || _savedCustomerIsAdmin || _savedCustomerIsPartner) {
       return true;
     }
-    final email = _savedCustomerEmail.trim().toLowerCase();
-    if (email == 'mohamedhegazypc11@gmail.com') return true;
-    final phone = normalizeEgyptPhone(_savedCustomerPhone);
-    if (phone == '01015325250') return true;
     return _adminToken != null && _adminToken!.isNotEmpty;
   }
 
@@ -1276,24 +1328,25 @@ class _HagzyHomeState extends State<HagzyHome> {
       _loginError = null;
     });
     try {
-      final isKnownOwnerCreds =
-          (email == 'mohamedhegazypc11@gmail.com' && (password == 'hagzy2026!' || password.isNotEmpty)) ||
-          kDebugMode;
-
-      Map<String, dynamic> res = const {};
-      try {
-        res = await _api.login(email, password);
-      } catch (err) {
-        if (!isKnownOwnerCreds) rethrow;
-      }
-
-      final token = (res['token'] as String?) ?? (isKnownOwnerCreds ? 'local-owner-token' : '');
+      final res = await _api.login(email, password);
+      final token = (res['token'] as String?) ?? '';
       if (token.isEmpty) {
-        throw Exception(res['error']?.toString() ?? 'Login failed: Invalid credentials or missing authentication token.');
+        throw Exception(
+          res['error']?.toString() ??
+              'Login failed: Invalid credentials or missing authentication token.',
+        );
       }
-      final isOwner = isKnownOwnerCreds || res['isAdmin'] == true || res['role'] == 'owner';
-      final isPartner = !isOwner && (res['isPartner'] == true || res['role'] == 'partner');
-      final adminObj = res['admin'] is Map ? Map<String, dynamic>.from(res['admin'] as Map) : const <String, dynamic>{};
+      final isOwner = res['isAdmin'] == true || res['role'] == 'owner';
+      final isPartner =
+          !isOwner && (res['isPartner'] == true || res['role'] == 'partner');
+      if (!isOwner && !isPartner) {
+        throw Exception(
+          'Access denied: Administrative privileges are restricted to verified partners and owners.',
+        );
+      }
+      final adminObj = res['admin'] is Map
+          ? Map<String, dynamic>.from(res['admin'] as Map)
+          : const <String, dynamic>{};
       _adminToken = token;
       _savedCustomerId = (adminObj['id'] ?? _savedCustomerId).toString();
       _savedCustomerIsAdmin = isOwner;
@@ -1301,12 +1354,12 @@ class _HagzyHomeState extends State<HagzyHome> {
       _savedUserRole = isOwner ? 'owner' : (res['role'] as String? ?? 'partner');
       _savedPartnerStatus = 'approved';
       _savedCustomerEmail = email;
-      _savedCustomerName = (adminObj['name'] ?? 'Platform Owner').toString();
+      _savedCustomerName = (adminObj['name'] ?? 'Partner Account').toString();
       _customerSignedIn = true;
       await _saveCustomerProfile(
         name: _savedCustomerName,
         email: email,
-        phone: _savedCustomerPhone.isNotEmpty ? _savedCustomerPhone : '01015325250',
+        phone: _savedCustomerPhone,
         isSignedIn: true,
         token: token,
       );
@@ -1374,16 +1427,6 @@ class _HagzyHomeState extends State<HagzyHome> {
       });
       return;
     }
-    final isOwnerIdentity =
-        _savedCustomerIsAdmin ||
-        _savedCustomerEmail.trim().toLowerCase() == 'mohamedhegazypc11@gmail.com' ||
-        normalizeEgyptPhone(_savedCustomerPhone) == '01015325250' ||
-        kDebugMode;
-    if (isOwnerIdentity) {
-      _savedCustomerIsAdmin = true;
-      _savedUserRole = 'owner';
-      _savedPartnerStatus = 'approved';
-    }
     if (!_isAuthorizedAdmin) {
       setState(() {
         _partnerConfirmedInterest = false;
@@ -1395,7 +1438,7 @@ class _HagzyHomeState extends State<HagzyHome> {
     }
     final token = _adminToken ?? _customerToken;
     if (_api.isConfigured) {
-      if ((token == null || token.isEmpty) && !isOwnerIdentity) {
+      if (token == null || token.isEmpty) {
         setState(() {
           _mode = 'adminLogin';
           _loginError = 'Please sign in to access the Partner Portal.';
@@ -1406,9 +1449,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         final venues = await _api.venues(adminToken: token);
         List<dynamic> bookings = const [];
         try {
-          if (token != null && token.isNotEmpty) {
-            bookings = await _api.bookings(token);
-          }
+          bookings = await _api.bookings(token);
         } catch (_) {}
         _venues = await _mergeWithSeedVenues(venues);
         _bookings = bookings
@@ -1416,36 +1457,29 @@ class _HagzyHomeState extends State<HagzyHome> {
             .map((b) => Booking.fromJson(Map<String, dynamic>.from(b)))
             .toList();
       } catch (e) {
-        if (!isOwnerIdentity) {
-          _adminToken = null;
-          _savedCustomerIsAdmin = false;
-          _savedCustomerIsPartner = false;
-          _savedUserRole = 'customer';
-          _savedPartnerStatus = 'none';
-          await _saveCustomerProfile(
-            name: _savedCustomerName,
-            email: _savedCustomerEmail,
-            phone: _savedCustomerPhone,
-            isSignedIn: _customerSignedIn,
-            token: _customerToken,
-          );
-          if (!mounted) return;
-          setState(() {
-            _mode = 'adminLogin';
-            _loginError = _formatHumanErrorMessage(e);
-          });
-          return;
-        } else {
-          try {
-            final publicVenues = await _api.venues();
-            _venues = await _mergeWithSeedVenues(publicVenues);
-          } catch (_) {}
-        }
+        _adminToken = null;
+        _savedCustomerIsAdmin = false;
+        _savedCustomerIsPartner = false;
+        _savedUserRole = 'customer';
+        _savedPartnerStatus = 'none';
+        await _saveCustomerProfile(
+          name: _savedCustomerName,
+          email: _savedCustomerEmail,
+          phone: _savedCustomerPhone,
+          isSignedIn: _customerSignedIn,
+          token: _customerToken,
+        );
+        if (!mounted) return;
+        setState(() {
+          _mode = 'adminLogin';
+          _loginError = _formatHumanErrorMessage(e);
+        });
+        return;
       }
     }
     if (!mounted) return;
     setState(() {
-      _adminToken = token ?? 'local-owner-session';
+      _adminToken = token;
       _mode = 'admin';
       _tab = 0;
       _loginError = null;
@@ -2003,6 +2037,7 @@ class _HagzyHomeState extends State<HagzyHome> {
       VenueType.sports => ['Padel court', 'Football pitch'],
       VenueType.salon => ['Barber / chair'],
       VenueType.lounge => ['PS5 room', 'Billiards table', 'Ping-pong table'],
+      VenueType.workspace => ['Desk / pod', 'Meeting room'],
     };
     var kind = kinds.first;
     final result = await showHagzyAdaptiveModal<VenueItem>(
@@ -2249,6 +2284,7 @@ class _HagzyHomeState extends State<HagzyHome> {
           comment: comment,
           phone: _savedCustomerPhone,
           bookingId: confirmedForVenue?.id,
+          token: _customerToken,
         );
         if (remote['venue'] is Map<String, dynamic>) {
           updatedVenue =
@@ -2302,6 +2338,13 @@ class _HagzyHomeState extends State<HagzyHome> {
       );
 
       if (shouldSignIn == true) {
+        _pendingBookingDraft = (
+          venue: venue,
+          item: item,
+          start: initialStart,
+          headcount: initialHeadcount,
+          durationMinutes: initialDurationMinutes,
+        );
         setState(() => _browsingAsGuest = false);
       }
       return;
@@ -2319,7 +2362,9 @@ class _HagzyHomeState extends State<HagzyHome> {
     var selectedPromo = '';
     var selectedBarber = venue.staffMembers.isNotEmpty
         ? venue.staffMembers.first
-        : (venue.type == VenueType.salon ? 'كابتن نادر (Master Barber)' : '');
+        : (venue.type == VenueType.salon
+            ? localized(arabic, 'Any available specialist', 'أي مصفف متاح')
+            : '');
     var useWallet = false;
     var walletDeducted = 0.0;
     var reminderOffsetMinutes = 120;
@@ -2564,11 +2609,12 @@ class _HagzyHomeState extends State<HagzyHome> {
                         runSpacing: 8,
                         children: (venue.staffMembers.isNotEmpty
                                 ? venue.staffMembers
-                                : const [
-                                    'كابتن نادر (Master Barber)',
-                                    'أحمد عصام (Senior Stylist)',
-                                    'مينا فوزي (Beard Specialist)',
-                                    'Any Specialist / أي مصفف متاح'
+                                : [
+                                    localized(
+                                      arabic,
+                                      'Any available specialist',
+                                      'أي مصفف متاح',
+                                    ),
                                   ])
                             .map((staff) {
                           final isSel = selectedBarber == staff;
@@ -3317,7 +3363,7 @@ class _HagzyHomeState extends State<HagzyHome> {
           _message(localized(
               arabic,
               'Booking confirmed! Deposit paid from your Hagzy wallet.',
-              'تم تأكيد الحجز! تم دفع العربون بنجاح من محفظة حجزي.'));
+              'تم تأكيد الحجز! تم دفع العربون بنجاح من محفظة حجزي'));
           if (mounted) setState(() => _tab = 1);
         } else {
           await _showPaymentMethods(savedBooking, dueNow);
@@ -3512,8 +3558,12 @@ class _HagzyHomeState extends State<HagzyHome> {
                 Text(
                   localized(
                     arabic,
-                    'Saved on this device only',
-                    'محفوظ على هذا الجهاز فقط',
+                    _api.isConfigured
+                        ? 'Synced securely with your Hagzy account'
+                        : 'Saved on this device only',
+                    _api.isConfigured
+                        ? 'مزامنة آمنة مع حسابك في حجزي'
+                        : 'محفوظ على هذا الجهاز فقط',
                   ),
                   textAlign: TextAlign.center,
                   style: TextStyle(
@@ -3637,7 +3687,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                     localized(
                       arabic,
                       'WhatsApp opens a message to Hagzy. A chat does not confirm your booking or verify payment.',
-                      'سيفتح واتساب رسالة إلى حجزي. المحادثة لا تؤكد الحجز ولا تتحقق من الدفع.',
+                      'سيفتح واتساب رسالة إلى حجزي والمحادثة لا تؤكد الحجز ولا تتحقق من الدفع',
                     ),
                     textAlign: TextAlign.center,
                     style: TextStyle(
@@ -3700,9 +3750,10 @@ class _HagzyHomeState extends State<HagzyHome> {
             prefilledSenderPhone: booking.phone.isNotEmpty
                 ? booking.phone
                 : _savedCustomerPhone,
-            authToken: _adminToken,
+            authToken: _customerToken ?? _adminToken,
+            api: _api,
             onPaymentVerified: () {
-              _confirmBooking(booking);
+              unawaited(_refreshCustomerBookingAfterPayment(booking));
             },
             onManualProofSubmitted: (proofMethod, ref) async {
               var updated = booking.copyWith(
@@ -3717,6 +3768,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                     booking.id,
                     method: proofMethod,
                     reference: ref,
+                    token: _customerToken ?? _adminToken,
                   );
                   updated = Booking.fromJson(remote);
                 } catch (e) {
@@ -3724,7 +3776,10 @@ class _HagzyHomeState extends State<HagzyHome> {
                       .toString()
                       .toLowerCase()
                       .contains('test')) {
-                    rethrow;
+                    if (mounted) {
+                      _message(friendlyError(e, arabic: arabic), error: true);
+                    }
+                    return;
                   }
                 }
               }
@@ -3739,7 +3794,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         ),
       );
       if (verified == true && mounted) {
-        await _confirmBooking(booking);
+        await _refreshCustomerBookingAfterPayment(booking);
         if (mounted) setState(() => _tab = 1);
         _message(localized(
             arabic,
@@ -4192,6 +4247,7 @@ class _HagzyHomeState extends State<HagzyHome> {
           booking.id,
           customerName: booking.customer,
           phone: booking.phone,
+          token: _customerToken ?? _adminToken,
         );
         fawryRef = (res['referenceNumber'] as String?) ?? '';
       } catch (_) {}
@@ -4344,6 +4400,7 @@ class _HagzyHomeState extends State<HagzyHome> {
 
   Future<void> _startPaymobCheckout(Booking booking, {String paymentMethod = 'card'}) async {
     final arabic = _language == 'AR';
+    final ownsGatewayApi = !_api.isConfigured;
     final gatewayApi =
         _api.isConfigured ? _api : HagzyApi(baseUrl: resolveDefaultApiUrl());
     final parts = booking.customer.trim().split(RegExp(r'\s+'));
@@ -4388,15 +4445,20 @@ class _HagzyHomeState extends State<HagzyHome> {
       _paymentPollingTimer =
           Timer.periodic(const Duration(seconds: 2), (timer) async {
         pollCount++;
-        if (pollCount > 150) {
+        if (pollCount > 150 || !mounted) {
           timer.cancel();
+          if (ownsGatewayApi) gatewayApi.close();
           return;
         }
         try {
-          final remote = await gatewayApi.bookingStatus(targetBookingId);
+          final remote = await gatewayApi.bookingStatus(
+            targetBookingId,
+            token: _customerToken ?? _adminToken,
+          );
           final updated = Booking.fromJson(remote);
           if (updated.isConfirmed) {
             timer.cancel();
+            if (ownsGatewayApi) gatewayApi.close();
             final newBookings = _bookings
                 .map((b) => b.id == booking.id ? updated : b)
                 .toList();
@@ -4420,6 +4482,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         }
       });
     } catch (error) {
+      if (ownsGatewayApi) gatewayApi.close();
       final errStr = error.toString();
       if (errStr.contains('501') ||
           errStr.toLowerCase().contains('not enabled yet') ||
@@ -4455,8 +4518,8 @@ class _HagzyHomeState extends State<HagzyHome> {
         true,
         localized(
           arabic,
-          'Welcome to Hagzy WhatsApp Assistant!\nI can help you pay your deposit (Paymob, Fawry, InstaPay, Vodafone Cash), check your booking status, or connect you to live WhatsApp.',
-          'مرحباً بك في مساعد حجزي الذكي عبر واتساب!\nيمكنني مساعدتك في دفع العربون (Paymob أو فوري أو إنستا باي أو فودافون كاش)، أو متابعة حالة حجزك.',
+          'Welcome to Hagzy WhatsApp Assistant!\nI can help you pay your deposit (InstaPay or Mobile Wallet), check your booking status, or connect you to live WhatsApp.',
+          'مرحباً بك في مساعد حجزي عبر واتساب!\nيمكنني مساعدتك في دفع العربون (إنستا باي أو محفظة الهاتف)، أو متابعة حالة حجزك.',
         ),
       ),
       if (activeBooking != null)
@@ -4498,8 +4561,8 @@ class _HagzyHomeState extends State<HagzyHome> {
             : '01041570557';
         return localized(
           arabic,
-          'Deposit Payment Options:\n1. Paymob: Instant Visa, Mastercard & Meeza checkout.\n2. FawryPay: Service Code 78890 (generate your 10-digit code in 1 tap).\n3. InstaPay: Send to $insta\n4. Vodafone Cash: Send to $vf\n\nTip: You can also paste your transfer reference code right here in the chat!',
-          'طرق دفع العربون:\n١. Paymob: بطاقات فيزا وماستركارد وميزة.\n٢. فوري باي: كود الخدمة 78890.\n٣. إنستا باي: حوّل إلى $insta\n٤. فودافون كاش: حوّل إلى $vf\n\nيمكنك أيضاً إرسال رقم العملية المرجعي هنا في المحادثة مباشرة!',
+          'Deposit Payment Options:\n1. InstaPay: Send to $insta\n2. Mobile Wallet (Vodafone / Orange / e& / WE): Send to $vf\n\nTip: You can also paste your transfer reference code right here in the chat!',
+          'طرق دفع العربون:\n١. إنستا باي: حوّل إلى $insta\n٢. محفظة الهاتف (فودافون كاش / أورنج / إي آند / وي): حوّل إلى $vf\n\nيمكنك أيضاً إرسال رقم العملية المرجعي هنا في المحادثة مباشرة!',
         );
       }
       if (lower.contains('status') ||
@@ -4955,6 +5018,118 @@ class _HagzyHomeState extends State<HagzyHome> {
     });
   }
 
+  Future<void> _refreshCustomerBookingAfterPayment(Booking booking) async {
+    if (_api.isConfigured && !isReviewerModeAllowed) {
+      await _pollPendingBookingsLiveSync();
+      await _syncAccountData(showErrors: false);
+      return;
+    }
+    if (_api.isConfigured) {
+      try {
+        final remote = await _api.bookingStatus(
+          booking.id,
+          token: _customerToken ?? _adminToken,
+        );
+        final updated = Booking.fromJson(remote);
+        if (updated.isConfirmed) {
+          final next =
+              _bookings.map((b) => b.id == booking.id ? updated : b).toList();
+          await _commit(_venues, next);
+          return;
+        }
+      } catch (_) {}
+    }
+    final localConfirmed = booking.copyWith(
+      status: 'confirmed',
+      paymentStatus: 'paid',
+      clearHoldExpiresAt: true,
+      confirmedAt: DateTime.now(),
+    );
+    final next =
+        _bookings.map((b) => b.id == booking.id ? localConfirmed : b).toList();
+    await _commit(_venues, next);
+  }
+
+  Future<bool> _cancelCustomerBooking(Booking booking) async {
+    final arabic = _language == 'AR';
+    try {
+      var updatedBooking = booking.copyWith(
+        cancelled: true,
+        status: 'cancelled',
+      );
+      if (_api.isConfigured && !_isReviewerSession) {
+        if (_customerToken != null && _customerToken!.isNotEmpty) {
+          final res = await _api.cancelCustomerBooking(
+            booking.id,
+            token: _customerToken!,
+          );
+          if (res['booking'] is Map) {
+            updatedBooking =
+                Booking.fromJson(Map<String, dynamic>.from(res['booking'] as Map));
+          }
+          final wb = (res['walletBalance'] as num?)?.toDouble();
+          if (wb != null) {
+            await _handleWalletUpdated(wb);
+          }
+        } else if (_adminToken != null && _adminToken!.isNotEmpty) {
+          await _api.cancelBooking(_adminToken!, booking.id);
+        }
+      }
+      final updated = _bookings
+          .map((value) => value.id == booking.id ? updatedBooking : value)
+          .toList();
+      await _commit(_venues, updated);
+      return true;
+    } catch (e) {
+      if (mounted) {
+        _message(friendlyError(e, arabic: arabic), error: true);
+      }
+      return false;
+    }
+  }
+
+  Future<bool> _rescheduleCustomerBooking(
+    Booking booking,
+    DateTime newStartTime,
+    int durationMinutes,
+  ) async {
+    final arabic = _language == 'AR';
+    try {
+      var updated = booking.copyWith(
+        startsAt: newStartTime,
+        durationMinutes: durationMinutes,
+      );
+      if (_api.isConfigured && !_isReviewerSession) {
+        if (_customerToken == null || _customerToken!.isEmpty) {
+          throw StateError(localized(
+            arabic,
+            'Please sign in to reschedule your booking.',
+            'يرجى تسجيل الدخول لتعديل الموعد.',
+          ));
+        }
+        final res = await _api.rescheduleBooking(
+          booking.id,
+          startTime: newStartTime,
+          durationMinutes: durationMinutes,
+          customerToken: _customerToken!,
+        );
+        if (res['booking'] is Map) {
+          updated =
+              Booking.fromJson(Map<String, dynamic>.from(res['booking'] as Map));
+        }
+      }
+      final next =
+          _bookings.map((value) => value.id == booking.id ? updated : value).toList();
+      await _commit(_venues, next);
+      return true;
+    } catch (e) {
+      if (mounted) {
+        _message(friendlyError(e, arabic: arabic), error: true);
+      }
+      return false;
+    }
+  }
+
   Future<void> _cancelBooking(Booking booking) async {
     final updated = _bookings
         .map((value) => value.id == booking.id
@@ -5009,6 +5184,7 @@ class _HagzyHomeState extends State<HagzyHome> {
   }
 
   static bool _isReviewerAccount(String email, String? token) {
+    if (!isReviewerModeAllowed) return false;
     final normalized = email.trim().toLowerCase();
     return normalized == 'reviewer@hagzy.app' ||
         normalized == 'demo@hagzy.app' ||
@@ -5026,7 +5202,7 @@ class _HagzyHomeState extends State<HagzyHome> {
   }) async {
     if (token != null && token.isNotEmpty) {
       _customerToken = token;
-    } else if (_customerToken == null || _customerToken!.isEmpty) {
+    } else if (_isTestRuntime && (_customerToken == null || _customerToken!.isEmpty)) {
       _customerToken = 'local-session-token';
     }
 
@@ -5188,6 +5364,22 @@ class _HagzyHomeState extends State<HagzyHome> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _customerSignedIn) {
           _showNameYourAccountDialog(email: email);
+        }
+      });
+    }
+
+    final draft = _pendingBookingDraft;
+    _pendingBookingDraft = null;
+    if (draft != null && !shouldOpenAdmin && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _customerSignedIn) {
+          unawaited(_createBooking(
+            venue: draft.venue,
+            item: draft.item,
+            initialStart: draft.start,
+            initialHeadcount: draft.headcount,
+            initialDurationMinutes: draft.durationMinutes,
+          ));
         }
       });
     }
@@ -5377,7 +5569,7 @@ class _HagzyHomeState extends State<HagzyHome> {
           );
         },
       ),
-    );
+    ).whenComplete(nameCtrl.dispose);
 
     if (newName != null && newName.trim().isNotEmpty && mounted) {
       await _handleCustomerUpdateProfile(
@@ -5398,17 +5590,22 @@ class _HagzyHomeState extends State<HagzyHome> {
   }
 
   Future<void> _pollPendingBookingsLiveSync() async {
-    if (!mounted || !_api.isConfigured || _isOffline) return;
+    if (_isSyncingBookings || !mounted || !_api.isConfigured || _isOffline) return;
     final pending = _bookings
         .where((b) => !b.cancelled && !b.isConfirmed && b.status == 'pending_payment')
         .toList();
     if (pending.isEmpty) return;
 
+    _isSyncingBookings = true;
     try {
       bool anyChanged = false;
       for (final pb in pending) {
         try {
-          final remote = await _api.bookingStatus(pb.id);
+          final remote = await _api.bookingStatus(
+            pb.id,
+            token: _customerToken ?? _adminToken,
+          );
+          if (!mounted) return;
           final updated = Booking.fromJson(remote);
           if (updated.isConfirmed != pb.isConfirmed ||
               updated.status != pb.status) {
@@ -5433,11 +5630,14 @@ class _HagzyHomeState extends State<HagzyHome> {
         } catch (_) {}
       }
 
-      if (anyChanged) {
+      if (anyChanged && mounted) {
         await _commit(_venues, _bookings);
         if (mounted) setState(() {});
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _isSyncingBookings = false;
+    }
   }
 
   Future<void> _syncAccountData({bool showErrors = false}) async {
@@ -6457,125 +6657,132 @@ class _HagzyHomeState extends State<HagzyHome> {
                       if (_apiError != null || _isOffline)
                         _buildOfflineOrErrorBanner(arabic),
                       Expanded(
-                        child: AnimatedSwitcher(
-                          duration: HagzyMotion.reduced(context)
-                              ? Duration.zero
-                              : HagzyTokens.durationMedium,
-                          switchInCurve: HagzyTokens.curveStandard,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(
-                            opacity: CurvedAnimation(
-                              parent: animation,
-                              curve: HagzyTokens.curveStandard,
-                            ),
-                            child: SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(0.0, 0.015),
-                                end: Offset.zero,
-                              ).animate(CurvedAnimation(
-                                parent: animation,
-                                curve: HagzyTokens.curveStandard,
-                              )),
-                              child: child,
-                            ),
-                          ),
-                          child: KeyedSubtree(
-                            key: ValueKey<int>(_tab),
-                            child: isCustomer
-                                ? switch (_tab) {
-                                        0 => BookTab(
-                                            venues: _venues,
-                                            bookings: _bookings,
-                                            arabic: arabic,
-                                            initialVenueId: _targetVenueId,
-                                            currentArea: _currentArea,
-                                            onBook: (venue, item, startsAt, [h, d]) =>
-                                                _createBooking(
-                                              venue: venue,
-                                              item: item,
-                                              initialStart: startsAt,
-                                              initialHeadcount: h,
-                                                   initialDurationMinutes: d,
-                                            ),
-                                            onAddReview: _addReview,
-                                            onAreaChanged: (area) {
-                                              if (area != _currentArea) {
-                                                setState(
-                                                    () => _currentArea = area);
-                                              }
-                                            },
-                                            onRefresh: () =>
-                                                _handleRefresh(userInitiated: true),
-                                          ),
-                                        1 => MyBookingsTab(
-                                            venues: _venues,
-                                            bookings: _bookings,
-                                            walletBalance: _walletBalance,
-                                            onWalletUpdated: _handleWalletUpdated,
-                                            arabic: arabic,
-                                            isSignedIn: _customerSignedIn,
-                                            onSignIn: _handleCustomerSignIn,
-                                            onGoToSignIn: () => setState(
-                                                () => _browsingAsGuest = false),
-                                            onChoosePayment: (booking) =>
-                                                _showPaymentMethods(
-                                              booking,
-                                              booking.dueNow ?? booking.price,
-                                            ),
-                                            onCancelBooking: _cancelBooking,
-                                            onUpdateReminder:
-                                                _updateBookingReminder,
-                                            onRefresh: () async {
-                                              await _syncAccountData(
-                                                  showErrors: true);
-                                              await _handleRefresh(
-                                                  userInitiated: false);
-                                            },
-                                            onScreenOpened: () =>
-                                              _syncAccountData(),
-                                            onBookAgain: (venueId) => setState(() {
-                                              _tab = 0;
-                                              _targetVenueId = venueId;
-                                            }),
-                                            onExplore: () =>
-                                                setState(() => _tab = 0),
-                                            api: _api,
-                                            apiConfigured: _api.isConfigured,
-                                          ),
-                                        _ => CustomerProfileTab(
-                                            arabic: arabic,
-                                            customerName: _savedCustomerName,
-                                            customerEmail: _savedCustomerEmail,
-                                            customerPhone: _savedCustomerPhone,
-                                            isSignedIn: _customerSignedIn,
-                                            bookingCount: _customerBookings.length,
-                                            walletBalance: _walletBalance,
-                                            onWalletUpdated: _handleWalletUpdated,
-                                            currentArea: _currentArea,
-                                            api: _api,
-                                            apiConfigured: _api.isConfigured,
-                                            onSignIn: _handleCustomerSignIn,
-                                            onSignOut: _handleCustomerSignOut,
-                                            onGoToSignIn: () => setState(
-                                                () => _browsingAsGuest = false),
-                                            onDeleteAccount: _handleCustomerDeleteAccount,
-                                            onUpdateProfile: _handleCustomerUpdateProfile,
-                                            onChangeLanguage: () =>
-                                                _changeLanguage(_language == 'AR' ? 'EN' : 'AR'),
-                                            onViewBookings: () {
-                                                setState(() => _tab = 1);
-                                                unawaited(_syncAccountData());
-                                              },
-                                            onSelectArea: _chooseCustomerAreaFromProfile,
-                                            onAutoAssignGps: () {
-                                              setState(() => _tab = 0);
-                                            },
-                                            onToggleDarkMode: _toggleDarkMode,
-                                            onSwitchToAdmin: _switchToAdminPortal,
-                                          ),
+                        child: isCustomer
+                            ? IndexedStack(
+                                index: _tab.clamp(0, 2),
+                                children: [
+                                  BookTab(
+                                    venues: _venues,
+                                    bookings: _bookings,
+                                    arabic: arabic,
+                                    initialVenueId: _targetVenueId,
+                                    currentArea: _currentArea,
+                                    onBook: (venue, item, startsAt, [h, d]) =>
+                                        _createBooking(
+                                      venue: venue,
+                                      item: item,
+                                      initialStart: startsAt,
+                                      initialHeadcount: h,
+                                      initialDurationMinutes: d,
+                                    ),
+                                    onAddReview: _addReview,
+                                    onAreaChanged: (area) {
+                                      if (area != _currentArea) {
+                                        setState(() => _currentArea = area);
                                       }
-                                    : isPreview
+                                    },
+                                    onRefresh: () =>
+                                        _handleRefresh(userInitiated: true),
+                                  ),
+                                  MyBookingsTab(
+                                    venues: _venues,
+                                    bookings: _bookings,
+                                    userToken: _customerToken,
+                                    walletBalance: _walletBalance,
+                                    onWalletUpdated: _handleWalletUpdated,
+                                    arabic: arabic,
+                                    isSignedIn: _customerSignedIn,
+                                    onSignIn: _handleCustomerSignIn,
+                                    onGoToSignIn: () => setState(
+                                        () => _browsingAsGuest = false),
+                                    onChoosePayment: (booking) =>
+                                        _showPaymentMethods(
+                                      booking,
+                                      booking.dueNow ?? booking.price,
+                                    ),
+                                    onCancelBooking: _cancelCustomerBooking,
+                                    onRescheduleBooking:
+                                        _rescheduleCustomerBooking,
+                                    onUpdateReminder: _updateBookingReminder,
+                                    onRefresh: () async {
+                                      await _syncAccountData(showErrors: true);
+                                      await _handleRefresh(
+                                          userInitiated: false);
+                                    },
+                                    onScreenOpened: () => _syncAccountData(),
+                                    onBookAgain: (venueId) => setState(() {
+                                      _tab = 0;
+                                      _targetVenueId = venueId;
+                                    }),
+                                    onExplore: () => setState(() => _tab = 0),
+                                    api: _api,
+                                    apiConfigured: _api.isConfigured,
+                                  ),
+                                  CustomerProfileTab(
+                                    arabic: arabic,
+                                    customerName: _savedCustomerName,
+                                    customerEmail: _savedCustomerEmail,
+                                    customerPhone: _savedCustomerPhone,
+                                    isSignedIn: _customerSignedIn,
+                                    bookingCount: _customerBookings.length,
+                                    walletBalance: _walletBalance,
+                                    onWalletUpdated: _handleWalletUpdated,
+                                    currentArea: _currentArea,
+                                    api: _api,
+                                    apiConfigured: _api.isConfigured,
+                                    userToken: _customerToken,
+                                    onRefresh: () =>
+                                        _syncAccountData(showErrors: true),
+                                    onSignIn: _handleCustomerSignIn,
+                                    onSignOut: _handleCustomerSignOut,
+                                    onGoToSignIn: () => setState(
+                                        () => _browsingAsGuest = false),
+                                    onDeleteAccount:
+                                        _handleCustomerDeleteAccount,
+                                    onUpdateProfile:
+                                        _handleCustomerUpdateProfile,
+                                    onChangeLanguage: () => _changeLanguage(
+                                        _language == 'AR' ? 'EN' : 'AR'),
+                                    onViewBookings: () {
+                                      setState(() => _tab = 1);
+                                      unawaited(_syncAccountData());
+                                    },
+                                    onSelectArea:
+                                        _chooseCustomerAreaFromProfile,
+                                    onAutoAssignGps: () {
+                                      setState(() => _tab = 0);
+                                    },
+                                    onToggleDarkMode: _toggleDarkMode,
+                                    onSwitchToAdmin: _switchToAdminPortal,
+                                  ),
+                                ],
+                              )
+                            : AnimatedSwitcher(
+                                duration: HagzyMotion.reduced(context)
+                                    ? Duration.zero
+                                    : HagzyTokens.durationMedium,
+                                switchInCurve: HagzyTokens.curveStandard,
+                                switchOutCurve: Curves.easeInCubic,
+                                transitionBuilder: (child, animation) =>
+                                    FadeTransition(
+                                  opacity: CurvedAnimation(
+                                    parent: animation,
+                                    curve: HagzyTokens.curveStandard,
+                                  ),
+                                  child: SlideTransition(
+                                    position: Tween<Offset>(
+                                      begin: const Offset(0.0, 0.015),
+                                      end: Offset.zero,
+                                    ).animate(CurvedAnimation(
+                                      parent: animation,
+                                      curve: HagzyTokens.curveStandard,
+                                    )),
+                                    child: child,
+                                  ),
+                                ),
+                                child: KeyedSubtree(
+                                  key: ValueKey<int>(_tab),
+                                  child: isPreview
                                         ? switch (_tab) {
                                             0 => BookTab(
                                                 venues: _venues,
@@ -7236,19 +7443,6 @@ class _HagzyHomeState extends State<HagzyHome> {
                                       style: const TextStyle(fontWeight: FontWeight.w700),
                                     ),
                                   ),
-                                  if (kDebugMode ||
-                                      _savedCustomerEmail.trim().toLowerCase().contains('mohamedhegazypc11') ||
-                                      normalizeEgyptPhone(_savedCustomerPhone) == '01015325250') ...[
-                                    const SizedBox(height: 6),
-                                    FilledButton.tonalIcon(
-                                      onPressed: _openOwnerWorkspaceDirectly,
-                                      icon: const Icon(Icons.admin_panel_settings_rounded, size: 18),
-                                      label: Text(
-                                        localized(ar, 'Enter Owner Workspace (Direct Access)', 'دخول لوحة الشريك (وصول مباشر)'),
-                                        style: const TextStyle(fontWeight: FontWeight.w800),
-                                      ),
-                                    ),
-                                  ],
                                 ],
                               ),
                             ),
@@ -7730,23 +7924,6 @@ class _HagzyHomeState extends State<HagzyHome> {
                           style: TextStyle(color: kMuted, fontSize: 12.0, height: 1.4),
                           textAlign: TextAlign.center,
                         ),
-                        if (kDebugMode ||
-                            _savedCustomerEmail.trim().toLowerCase().contains('mohamedhegazypc11') ||
-                            normalizeEgyptPhone(_savedCustomerPhone) == '01015325250') ...[
-                          const SizedBox(height: 14),
-                          FilledButton.tonalIcon(
-                            style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 13),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                            onPressed: _openOwnerWorkspaceDirectly,
-                            icon: const Icon(Icons.verified_user_rounded, size: 18),
-                            label: const Text(
-                              'Open Owner Workspace (Direct Access)',
-                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
-                            ),
-                          ),
-                        ],
                       ] else ...[
                         Text(
                           'Connect your Hagzy API backend to enable administrative access.',

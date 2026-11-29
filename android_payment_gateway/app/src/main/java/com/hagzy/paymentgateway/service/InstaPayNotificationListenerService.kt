@@ -4,6 +4,7 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.hagzy.paymentgateway.BuildConfig
 import com.hagzy.paymentgateway.GatewayApplication
 import com.hagzy.paymentgateway.data.model.PaymentEvent
 import com.hagzy.paymentgateway.network.PaymentEventPipeline
@@ -24,8 +25,8 @@ class InstaPayNotificationListenerService : NotificationListenerService() {
 
         val packageName = sbn.packageName.orEmpty()
         val isOfficialInstaPay = INSTAPAY_PACKAGES.contains(packageName)
-        val isTestPackage = packageName.contains("test", ignoreCase = true) ||
-            packageName == applicationContext.packageName
+        val isTestPackage = BuildConfig.DEBUG &&
+            (packageName.contains("test", ignoreCase = true) || packageName == applicationContext.packageName)
         val isSmsApp = SMS_APP_PACKAGES.contains(packageName)
 
         if (!isOfficialInstaPay && !isTestPackage && !isSmsApp) {

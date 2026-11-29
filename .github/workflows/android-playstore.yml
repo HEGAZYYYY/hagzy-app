@@ -1,0 +1,174 @@
+name: Upload Android to Google Play Console
+
+# Manual workflow to verify, sign with your release upload keystore, and upload
+# Hagzy (com.hagzy.app) as a release-signed .aab directly to Google Play Console.
+#
+# Required GitHub Repository Secrets (Settings -> Secrets and variables -> Actions):
+#   1. ANDROID_KEYSTORE_BASE64            - base64 of android/app/upload-keystore.jks
+#   2. ANDROID_KEY_ALIAS                  - keystore key alias (e.g. upload)
+#   3. ANDROID_KEY_PASSWORD               - key password
+#   4. ANDROID_STORE_PASSWORD             - keystore store password
+#   5. GOOGLE_PLAY_SERVICE_ACCOUNT_JSON   - Google Play Developer API service account JSON (required unless skip_upload=true)
+
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: 'Google Play Console release track'
+        type: choice
+        required: true
+        default: 'internal'
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+      release_status:
+        description: 'Google Play release status'
+        type: choice
+        required: true
+        default: 'draft'
+        options:
+          - draft
+          - completed
+          - halted
+          - inProgress
+      build_name:
+        description: 'Optional versionName override (e.g. 1.0.0; blank uses pubspec.yaml)'
+        required: false
+        default: ''
+      build_number:
+        description: 'Optional versionCode integer override (e.g. 2; blank uses pubspec.yaml)'
+        required: false
+        default: ''
+      skip_upload:
+        description: 'Dry run: build & verify release-signed AAB without uploading to Google Play'
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  upload-android-playstore:
+    name: Build, Sign & Upload Android AAB to Google Play
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate required Android signing & Play Console secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          MISSING=()
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && MISSING+=("ANDROID_KEYSTORE_BASE64")
+          [ -z "$ANDROID_KEY_ALIAS" ] && MISSING+=("ANDROID_KEY_ALIAS")
+          [ -z "$ANDROID_KEY_PASSWORD" ] && MISSING+=("ANDROID_KEY_PASSWORD")
+          [ -z "$ANDROID_STORE_PASSWORD" ] && MISSING+=("ANDROID_STORE_PASSWORD")
+          if [ "${{ inputs.skip_upload }}" != "true" ]; then
+            [ -z "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" ] && MISSING+=("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON")
+          fi
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            echo "::error::Missing required GitHub Secrets: ${MISSING[*]}"
+            echo "Add them in GitHub -> Settings -> Secrets and variables -> Actions (see APP_STORE_PLAY_DEPLOYMENT_GUIDE.md)."
+            exit 1
+          fi
+          echo "All required Android signing and Play Console secrets are present."
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: 'server/package-lock.json'
+
+      - name: Run backend & route parity checks
+        run: |
+          npm ci --prefix server
+          npm test --prefix server
+          node scripts/check_route_parity.js
+          node scripts/release_preflight.mjs --offline
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter dependencies & verify analyzer + tests
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Configure Android Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          cat <<EOF > android/key.properties
+          storePassword=$ANDROID_STORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+
+      - name: Build release-signed Android App Bundle (.aab)
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ -n "${{ inputs.build_name }}" ]; then
+            EXTRA_ARGS+=("--build-name=${{ inputs.build_name }}")
+          fi
+          if [ -n "${{ inputs.build_number }}" ]; then
+            EXTRA_ARGS+=("--build-number=${{ inputs.build_number }}")
+          fi
+          flutter build appbundle --release \
+            --dart-define=HAGZY_API_URL=https://qgimngblsrfgzavuxpde.supabase.co/functions/v1/hagzy-api \
+            --android-project-arg=requireReleaseSigning=true \
+            "${EXTRA_ARGS[@]}"
+
+          AAB_PATH="build/app/outputs/bundle/release/app-release.aab"
+          if [ ! -f "$AAB_PATH" ]; then
+            echo "::error::Expected $AAB_PATH was not produced."
+            exit 1
+          fi
+          jarsigner -verify -verbose -certs "$AAB_PATH" | tail -n 25
+
+      - name: Upload AAB to Google Play Console
+        if: ${{ inputs.skip_upload != true }}
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.hagzy.app
+          releaseFiles: build/app/outputs/bundle/release/app-release.aab
+          track: ${{ inputs.track }}
+          status: ${{ inputs.release_status }}
+
+      - name: Upload signed AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hagzy-Android-PlayStore-AAB
+          path: build/app/outputs/bundle/release/app-release.aab
+          retention-days: 7
+
+      - name: Clean up keystore & signing properties
+        if: always()
+        run: |
+          rm -f android/app/upload-keystore.jks android/key.properties

@@ -78,13 +78,30 @@ class WalletSmsReceiver : BroadcastReceiver() {
         )
 
         fun isWalletSenderOrContent(sender: String, body: String): Boolean {
-            return WALLET_SENDERS.any { sender.contains(it, ignoreCase = true) } ||
+            val cleanSender = sender.trim()
+            if (cleanSender.isEmpty()) return false
+            // Reject numeric / personal phone number senders to block SMS spoofing attacks
+            val digitsOnly = cleanSender.replace(Regex("[\\s+\\-()]"), "")
+            if (digitsOnly.matches(Regex("^\\d+$"))) return false
+
+            val isKnownCarrierSender = WALLET_SENDERS.any { cleanSender.contains(it, ignoreCase = true) }
+            if (!isKnownCarrierSender) return false
+
+            val hasTransferSemantics =
+                body.contains("استلام", ignoreCase = true) ||
+                body.contains("استلمت", ignoreCase = true) ||
+                body.contains("تحويل", ignoreCase = true) ||
+                body.contains("إيداع", ignoreCase = true) ||
+                body.contains("ايداع", ignoreCase = true) ||
+                body.contains("received", ignoreCase = true) ||
                 body.contains("فودافون كاش", ignoreCase = true) ||
                 body.contains("أورنج كاش", ignoreCase = true) ||
                 body.contains("اتصالات كاش", ignoreCase = true) ||
                 body.contains("WE Pay", ignoreCase = true) ||
                 body.contains("vfcash", ignoreCase = true) ||
                 body.contains("VF-Cash", ignoreCase = true)
+
+            return hasTransferSemantics
         }
     }
 }

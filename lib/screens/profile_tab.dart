@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../hagzy_api.dart';
 import '../models/models.dart';
 import '../theme/hagzy_theme.dart';
 import '../widgets/common_widgets.dart';
-import '../core/models/models_v2.dart';
 import '../features/passport_wallet/passport_wallet.dart';
 import 'unified_payment_screen.dart';
 
@@ -23,6 +23,8 @@ class CustomerProfileTab extends StatefulWidget {
     required this.currentArea,
     required this.api,
     required this.apiConfigured,
+    this.userToken,
+    this.onRefresh,
     required this.onSignIn,
     required this.onSignOut,
     this.onDeleteAccount,
@@ -47,6 +49,8 @@ class CustomerProfileTab extends StatefulWidget {
   final String currentArea;
   final HagzyApi api;
   final bool apiConfigured;
+  final String? userToken;
+  final Future<void> Function()? onRefresh;
   final Future<void> Function({
     required String name,
     required String email,
@@ -118,6 +122,10 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
 
   Future<void> _topUpWalletDialog(double currentBalance) async {
     final arabic = widget.arabic;
+    if (!widget.isSignedIn) {
+      widget.onGoToSignIn?.call();
+      return;
+    }
     TopUpWalletSheet.show(
       context: context,
       currentBalance: currentBalance,
@@ -132,6 +140,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
               amount: amount,
               arabic: arabic,
               isWalletTopUp: true,
+              authToken: widget.userToken,
+              api: widget.api,
               venueName: localized(arabic, 'Hagzy In-App Wallet', 'محفظة حجزي'),
               slotTimeFormatted: localized(
                   arabic, 'Instant Wallet Credit', 'شحن فوري للرصيد'),
@@ -140,34 +150,31 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
               receiverIpa: 'hagzy@instapay',
               receiverWallet: '01041570557',
               onPaymentVerified: () async {
-                final newBal = await HagzyWallet.addFunds(amount);
-                widget.onWalletUpdated?.call(newBal);
+                await widget.onRefresh?.call();
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       behavior: SnackBarBehavior.floating,
-                      backgroundColor: kGreen,
+                      backgroundColor: kSnackBarBg,
                       content: Text(localized(
                         arabic,
-                        'Wallet successfully credited with ${amount.toStringAsFixed(0)} EGP! Current Balance: ${newBal.toStringAsFixed(0)} EGP',
-                        'تم شحن المحفظة بنجاح بمبلغ ${amount.toStringAsFixed(0)} ج.م! الرصيد الحالي: ${newBal.toStringAsFixed(0)} ج.م',
+                        'Top-up verified! Your wallet balance has been synced.',
+                        'تم تأكيد شحن المحفظة بنجاح وتحديث رصيدك.',
                       )),
                     ),
                   );
                 }
               },
-              onManualProofSubmitted: (proofMethod, ref) async {
-                final newBal = await HagzyWallet.addFunds(amount);
-                widget.onWalletUpdated?.call(newBal);
+              onManualProofSubmitted: (proofMethod, ref) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       behavior: SnackBarBehavior.floating,
-                      backgroundColor: kGreen,
+                      backgroundColor: kSnackBarBg,
                       content: Text(localized(
                         arabic,
-                        'Top-up reference recorded. ${amount.toStringAsFixed(0)} EGP added to your wallet!',
-                        'تم تسجيل كود التحويل وإضافة ${amount.toStringAsFixed(0)} ج.م لمحفظتك بنجاح!',
+                        'Top-up request submitted. Balance updates once verified.',
+                        'تم إرسال طلب الشحن. يتم تحديث الرصيد فور تأكيد التحويل.',
                       )),
                     ),
                   );
@@ -577,38 +584,6 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                 trailing: const HagzyDirectionalChevron(size: 18),
                 onTap: () => _showPrivacySecurityModal(context, arabic),
               ),
-              const Divider(height: 1, indent: 64),
-              _SettingTile(
-                icon: Icons.description_outlined,
-                title: localized(arabic, 'Privacy Policy', 'سياسة الخصوصية'),
-                subtitle: localized(
-                  arabic,
-                  'How Hagzy protects your data',
-                  'كيف يحمي تطبيق حجزي بياناتك',
-                ),
-                trailing: const HagzyDirectionalChevron(size: 18),
-                onTap: () => _showLegalDocumentViewer(
-                  context,
-                  arabic: arabic,
-                  isPrivacy: true,
-                ),
-              ),
-              const Divider(height: 1, indent: 64),
-              _SettingTile(
-                icon: Icons.gavel_rounded,
-                title: localized(arabic, 'Terms of Service', 'شروط الاستخدام'),
-                subtitle: localized(
-                  arabic,
-                  'Booking holds, cancellations & guidelines',
-                  'سياسات الحجز والإلغاء والاستخدام',
-                ),
-                trailing: const HagzyDirectionalChevron(size: 18),
-                onTap: () => _showLegalDocumentViewer(
-                  context,
-                  arabic: arabic,
-                  isPrivacy: false,
-                ),
-              ),
               if (widget.onSwitchToAdmin != null) ...[
                 const Divider(height: 1, indent: 64),
                 _SettingTile(
@@ -683,8 +658,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                           Text(
                             localized(
                               arabic,
-                              'Sign In for Hagzy Passport & Wallet',
-                              'سجّل الدخول لتفعيل جواز السفر والمحفظة',
+                              'Sign In for Hagzy Wallet',
+                              'سجّل الدخول لتفعيل محفظة حجزي',
                             ),
                             style: TextStyle(
                               fontWeight: FontWeight.w800,
@@ -696,8 +671,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                           Text(
                             localized(
                               arabic,
-                              'Earn reliability perks, sync bookings & top up your wallet.',
-                              'اجمع نقاط الموثوقية وزامن حجوزاتك واشحن محفظتك.',
+                              'Sync your reservations, view passes & top up your wallet.',
+                              'زامن حجوزاتك واعرض تذاكر الدخول واشحن محفظتك.',
                             ),
                             style: TextStyle(fontSize: 12.5, color: kMuted),
                           ),
@@ -721,37 +696,67 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              UserReliabilityPassportCard(
-                profile: UserProfile(
-                  id: widget.customerPhone.isNotEmpty
-                      ? widget.customerPhone
-                      : 'member',
-                  phoneNumber: widget.customerPhone.isNotEmpty
-                      ? widget.customerPhone
-                      : '01000000000',
-                  displayName: widget.customerName.isNotEmpty
-                      ? widget.customerName
-                      : 'Hagzy Member',
-                  city: widget.currentArea,
-                  completedBookingsCount: widget.bookingCount,
-                  reliabilityScore: widget.bookingCount == 0
-                      ? 85.0
-                      : (85.0 + (widget.bookingCount * 5.0)).clamp(85.0, 100.0),
-                  hagzyWalletBalance: widget.walletBalance,
-                  badges: [
-                    if (widget.bookingCount >= 1) 'reliable',
-                    if (widget.bookingCount >= 3) 'shilla_leader',
-                    if (widget.bookingCount >= 5) 'gamer_vip',
+              HagzySurfaceCard(
+                padding: const EdgeInsets.all(18),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: kSurfaceTint,
+                        borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
+                      ),
+                      child: Icon(
+                        Icons.account_balance_wallet_rounded,
+                        color: kBrandAccent,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            localized(arabic, 'Hagzy Wallet Balance', 'رصيد محفظة حجزي'),
+                            style: TextStyle(
+                              color: kMuted,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${formatMoney(widget.walletBalance)} ${localized(arabic, 'EGP available', 'جنيه متاح')}',
+                            style: hagzyMonoStyle(
+                              color: kInk,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 19,
+                              arabic: arabic,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () => _topUpWalletDialog(widget.walletBalance),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kAccentSurface,
+                        foregroundColor: kAccentOnSurface,
+                        minimumSize: const Size(44, 44),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
+                        ),
+                      ),
+                      icon: const Icon(Icons.add_rounded, size: 17, color: Colors.white),
+                      label: Text(localized(arabic, 'Top Up', 'شحن')),
+                    ),
                   ],
-                  createdAt: DateTime(2026, 1, 1),
                 ),
-                isArabic: arabic,
-                onTopUpTap: () => _topUpWalletDialog(widget.walletBalance),
               ),
               const SizedBox(height: 12),
-              CrossCategoryVouchersCarousel(
-                isArabic: arabic,
-              ),
+              _buildActivePromosSection(arabic),
             ],
           );
 
@@ -1239,12 +1244,12 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                       iconColor: kInfoBlue,
                       title: localized(
                           arabic,
-                          'PCI-DSS Paymob Escrow Protection',
-                          'حماية الضمان المالي عبر Paymob'),
+                          'Verified InstaPay & Wallet Settlement',
+                          'تحقق آلي من مدفوعات انستاباي والمحافظ'),
                       description: localized(
                         arabic,
-                        'Online payments (Cards, InstaPay, Mobile Wallets) are encrypted with bank-grade security. Funds are only transferred after appointment confirmation.',
-                        'جميع المعاملات (كروت بنكية، إنستاباي، محافظ المحمول) مؤمنة بأعلى المعايير البنكية دون تخزين بيانات الكارت.',
+                        'InstaPay and Egyptian mobile wallet transfers are matched server-side with automatic confirmation or verified by the venue. Card details are never stored.',
+                        'يتم مطابقة تحويلات إنستاباي ومحافظ الهاتف آلياً على السيرفر أو مراجعتها من المكان دون تخزين أي بيانات بنكية.',
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -1596,6 +1601,130 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActivePromosSection(bool arabic) {
+    final promos = [
+      (
+        code: 'WELCOME',
+        title: localized(arabic, '15% off first booking', 'خصم ١٥٪ على أول حجز'),
+        subtitle: localized(arabic, 'Max 100 EGP discount', 'بحد أقصى ١٠٠ ج.م'),
+      ),
+      (
+        code: 'HAGZY50',
+        title: localized(arabic, '50 EGP instant discount', 'خصم فوري ٥٠ ج.م'),
+        subtitle: localized(arabic, 'Min booking 150 EGP', 'للحجوزات من ١٥٠ ج.م'),
+      ),
+      (
+        code: 'PADEL100',
+        title: localized(arabic, '100 EGP off Sports', 'خصم ١٠٠ ج.م على الملاعب'),
+        subtitle: localized(arabic, 'Sports bookings 350+ EGP', 'لحجوزات الرياضة من ٣٥٠ ج.م'),
+      ),
+      (
+        code: 'HAGZY20',
+        title: localized(arabic, '20% off (max 150 EGP)', 'خصم ٢٠٪ (حتى ١٥٠ ج.م)'),
+        subtitle: localized(arabic, 'All venues supported', 'متاح على جميع الأماكن'),
+      ),
+    ];
+
+    return HagzySurfaceCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.local_offer_rounded, size: 17, color: kBrandAccent),
+              const SizedBox(width: 8),
+              Text(
+                localized(arabic, 'Active Promo Codes', 'أكواد الخصم المتاحة'),
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: kInk,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: promos.map((p) {
+                return Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: p.code));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          behavior: SnackBarBehavior.floating,
+                          backgroundColor: kSnackBarBg,
+                          content: Text(localized(
+                            arabic,
+                            'Promo code ${p.code} copied — apply it at checkout!',
+                            'تم نسخ الكود ${p.code} — استخدمه عند الدفع!',
+                          )),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      width: 178,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: kSurfaceSubtle,
+                        borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
+                        border: Border.all(color: kBorder),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  p.code,
+                                  style: hagzyMonoStyle(
+                                    color: kBrandAccent,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w900,
+                                    arabic: false,
+                                  ),
+                                ),
+                              ),
+                              Icon(Icons.copy_rounded, size: 14, color: kMuted),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            p.title,
+                            style: TextStyle(
+                              color: kInk,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            p.subtitle,
+                            style: TextStyle(color: kMuted, fontSize: 11),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
             ),
           ),
         ],

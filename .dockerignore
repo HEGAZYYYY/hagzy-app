@@ -1,0 +1,23 @@
+# Ignore Flutter build outputs, Android gateway binaries, local env secrets, and tooling artifacts
+.git/
+.dart_tool/
+build/
+android/
+ios/
+web/
+macos/
+windows/
+linux/
+android_payment_gateway/
+test/
+node_modules/
+server/node_modules/
+server/test/
+server/.env
+server/.env.*
+*.log
+*.apk
+*.aab
+*.ipa
+.agents/
+store_assets/

@@ -1,8 +1,10 @@
 package com.hagzy.paymentgateway
 
+import com.hagzy.paymentgateway.receiver.WalletSmsReceiver
 import com.hagzy.paymentgateway.util.PaymentTextParser
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -118,5 +120,17 @@ class PaymentTextParserTest {
         assertTrue(json.isNull("senderIdentifier"))
         assertEquals(350.0, json.getDouble("amount"), 0.001)
         assertEquals(weirdRaw, json.getString("text"))
+    }
+
+    @Test
+    fun spoofedPersonalNumberSmsWithFakeVodafoneBodyIsRejected() {
+        val fakeBody = "تم استلام مبلغ 500.00 جنيه من رقم 01012345678 فودافون كاش vfcash"
+        assertFalse(WalletSmsReceiver.isWalletSenderOrContent("+201099887766", fakeBody))
+        assertFalse(WalletSmsReceiver.isWalletSenderOrContent("01099887766", fakeBody))
+        assertFalse(WalletSmsReceiver.isWalletSenderOrContent("RandomFriend", fakeBody))
+
+        assertTrue(WalletSmsReceiver.isWalletSenderOrContent("VF-Cash", fakeBody))
+        assertTrue(WalletSmsReceiver.isWalletSenderOrContent("VodafoneCash", fakeBody))
+        assertFalse(WalletSmsReceiver.isWalletSenderOrContent("VF-Cash", "عرض خاص اشحن ب 10 جنيه"))
     }
 }

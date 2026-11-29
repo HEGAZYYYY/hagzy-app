@@ -67,7 +67,6 @@ object WebhookDispatcher {
             .addHeader("X-Signature", hmacWithTimestamp)
             .addHeader("X-Hagzy-Signature", hmacWithTimestamp)
             .addHeader("X-Webhook-Signature", hmacPayloadOnly)
-            .addHeader("X-Listener-Key", secret)
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
@@ -113,7 +112,6 @@ object WebhookDispatcher {
             .addHeader("X-Timestamp", timestampStr)
             .addHeader("X-Signature", hmacWithTimestamp)
             .addHeader("X-Hagzy-Signature", hmacWithTimestamp)
-            .addHeader("X-Listener-Key", secret)
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 

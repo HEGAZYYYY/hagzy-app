@@ -57,6 +57,7 @@ class GatewayKeepAliveService : Service() {
         heartbeatJob = serviceScope.launch {
             while (isActive) {
                 try {
+                    renewWakeLock()
                     WebhookDispatcher.sendHeartbeat()
                     val dao = GatewayApplication.instance.database.paymentEventDao()
                     val pending = dao.getEventsByStatus(SyncStatus.PENDING) +
@@ -79,7 +80,20 @@ class GatewayKeepAliveService : Service() {
             "HagzyGateway::KeepAliveWakeLock"
         ).apply {
             setReferenceCounted(false)
-            acquire(24 * 60 * 60 * 1000L) // 24 hours failsafe
+            acquire(WAKELOCK_RENEWAL_MS)
+        }
+    }
+
+    private fun renewWakeLock() {
+        try {
+            val wl = wakeLock
+            if (wl != null) {
+                wl.acquire(WAKELOCK_RENEWAL_MS)
+            } else {
+                acquireWakeLock()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "WakeLock renewal warning: ${e.message}")
         }
     }
 
@@ -116,6 +130,7 @@ class GatewayKeepAliveService : Service() {
         private const val TAG = "GatewayKeepAlive"
         private const val NOTIFICATION_ID = 1001
         private const val HEARTBEAT_INTERVAL_MS = 2 * 60 * 1000L
+        private const val WAKELOCK_RENEWAL_MS = 30 * 60 * 1000L
 
         fun start(context: Context) {
             val intent = Intent(context, GatewayKeepAliveService::class.java)

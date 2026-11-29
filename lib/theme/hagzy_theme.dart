@@ -16,7 +16,7 @@ Color get kInk =>
 
 // Preserved high-contrast contract for floating SnackBars
 Color get kSnackBarBg =>
-    kDarkMode.value ? const Color(0xFF1F352D) : const Color(0xFF0F172A);
+    kDarkMode.value ? const Color(0xFF24211E) : const Color(0xFF171614);
 
 const kDark = Color(0xFF171614);
 const kObsidian = Color(0xFF171614);
@@ -33,10 +33,10 @@ Color get kSignal => kDarkMode.value ? kVermilionBright : kVermilion;
 Color get kVolt => kDarkMode.value ? kVermilionBright : kVermilion;
 const kVoltMuted = Color(0xFFC42B12);
 Color get kGreen =>
-    kDarkMode.value ? kVermilionBright : const Color(0xFF171614);
+    kDarkMode.value ? const Color(0xFF4ADE80) : const Color(0xFF157347);
 Color get kGreenDark =>
-    kDarkMode.value ? const Color(0xFFD93016) : const Color(0xFF171614);
-const kGreenLight = Color(0xFFFF6B52);
+    kDarkMode.value ? const Color(0xFF22C55E) : const Color(0xFF166534);
+const kGreenLight = Color(0xFF86EFAC);
 Color get kEmeraldDeep =>
     kDarkMode.value ? const Color(0xFF4ADE80) : const Color(0xFF171614);
 
@@ -134,7 +134,8 @@ TextStyle hagzyDisplayStyle({
   if (arabic) {
     return GoogleFonts.readexPro(
       fontSize: fontSize,
-      fontWeight: FontWeight.w700,
+      fontWeight: fontWeight,
+      letterSpacing: 0,
       color: resolvedColor,
       height: height ?? 1.32,
     ).copyWith(fontFamilyFallback: _bilingualFallbacks);
@@ -174,6 +175,7 @@ TextStyle hagzyTextStyle({
     return GoogleFonts.readexPro(
       fontSize: fontSize,
       fontWeight: fontWeight,
+      letterSpacing: 0,
       color: color ?? kInk,
       height: height ?? 1.44,
       fontFeatures: features,
@@ -213,6 +215,7 @@ TextStyle hagzyMonoStyle({
     return GoogleFonts.readexPro(
       fontSize: fontSize,
       fontWeight: fontWeight,
+      letterSpacing: 0,
       color: color ?? kInk,
       height: height ?? 1.32,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -449,7 +452,10 @@ class HagzyTheme {
       ),
       textTheme: _isTest
           ? null
-          : GoogleFonts.plusJakartaSansTextTheme(const TextTheme()).apply(
+          : (isArabicMode
+                  ? GoogleFonts.readexProTextTheme(const TextTheme())
+                  : GoogleFonts.plusJakartaSansTextTheme(const TextTheme()))
+              .apply(
               bodyColor: lightInk,
               displayColor: lightInk,
               fontFamilyFallback: emojiFontFallbacks,
@@ -853,7 +859,10 @@ class HagzyTheme {
       ),
       textTheme: _isTest
           ? null
-          : GoogleFonts.plusJakartaSansTextTheme(ThemeData.dark().textTheme)
+          : (isArabicMode
+                  ? GoogleFonts.readexProTextTheme(ThemeData.dark().textTheme)
+                  : GoogleFonts.plusJakartaSansTextTheme(
+                      ThemeData.dark().textTheme))
               .apply(
               bodyColor: darkText,
               displayColor: darkText,

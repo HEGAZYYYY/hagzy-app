@@ -226,7 +226,10 @@ void main() {
           'A chat does not confirm your booking or verify payment.'),
       findsOneWidget,
     );
-    expect(find.textContaining('Saved on this device only'), findsOneWidget);
+    expect(
+      find.textContaining('Synced securely with your Hagzy account'),
+      findsOneWidget,
+    );
     await tester.ensureVisible(find.text('Pay later'));
     await tester.tap(find.text('Pay later'));
     await tester.pumpAndSettle();
@@ -396,9 +399,10 @@ void main() {
     expect(find.text('القاهرة'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('كفر الشيخ'),
-      160,
+      120,
       scrollable: find.byType(Scrollable).last,
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('كفر الشيخ'));
     await tester.pumpAndSettle();
     expect(find.text('كفر الشيخ'), findsOneWidget);
@@ -563,6 +567,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Cairo Padel Arena'), findsOneWidget);
     await tester.ensureVisible(find.textContaining('Pay Deposit'));
+    await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Pay Deposit'));
     await tester.pumpAndSettle();
     expect(find.text('Pay with Wallet or InstaPay'), findsOneWidget);
@@ -571,8 +576,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('arena@instapay'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField).first, 'IPN-776655');
-    await tester.ensureVisible(find.text('Submit Reference'));
-    await tester.tap(find.text('Submit Reference'));
+    await tester.ensureVisible(find.text('Create Payment Request'));
+    await tester.tap(find.text('Create Payment Request'));
     await tester.pumpAndSettle();
 
     expect(
@@ -1118,7 +1123,7 @@ void main() {
 
     // Verify modal appears
     expect(find.text('15-Minute Guaranteed Slot Hold'), findsOneWidget);
-    expect(find.text('PCI-DSS Paymob Escrow Protection'), findsOneWidget);
+    expect(find.text('Verified InstaPay & Wallet Settlement'), findsOneWidget);
 
     // Dismiss modal
     Navigator.pop(tester.element(find.text('15-Minute Guaranteed Slot Hold')));

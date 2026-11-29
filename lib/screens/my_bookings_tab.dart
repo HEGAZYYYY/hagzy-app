@@ -22,12 +22,14 @@ class MyBookingsTab extends StatefulWidget {
     required this.onChoosePayment,
     required this.api,
     required this.apiConfigured,
+    this.userToken,
     this.walletBalance = HagzyWallet.defaultWelcomeBalance,
     this.isSignedIn = false,
     this.onSignIn,
     this.onWalletUpdated,
     this.onGoToSignIn,
     this.onCancelBooking,
+    this.onRescheduleBooking,
     this.onBookAgain,
     this.onExplore,
     this.onRefresh,
@@ -42,6 +44,7 @@ class MyBookingsTab extends StatefulWidget {
       onUpdateReminder;
   final List<Venue> venues;
   final List<Booking> bookings;
+  final String? userToken;
   final double walletBalance;
   final ValueChanged<double>? onWalletUpdated;
   final bool arabic;
@@ -57,7 +60,12 @@ class MyBookingsTab extends StatefulWidget {
   final Future<void> Function(Booking booking) onChoosePayment;
   final HagzyApi api;
   final bool apiConfigured;
-  final ValueChanged<Booking>? onCancelBooking;
+  final Future<bool> Function(Booking booking)? onCancelBooking;
+  final Future<bool> Function(
+    Booking booking,
+    DateTime newStartTime,
+    int durationMinutes,
+  )? onRescheduleBooking;
   final ValueChanged<String>? onBookAgain;
 
   /// Takes the customer to the Explore tab from the empty state.
@@ -69,6 +77,7 @@ class MyBookingsTab extends StatefulWidget {
 
 class _MyBookingsTabState extends State<MyBookingsTab> {
   bool _lookingUp = false;
+  bool _showPastBookings = false;
   String? _lookupError;
   Timer? _liveRefreshTimer;
 
@@ -102,6 +111,10 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
 
   Future<void> _topUpWalletDialog(double currentBalance) async {
     final arabic = widget.arabic;
+    if (!widget.isSignedIn) {
+      widget.onGoToSignIn?.call();
+      return;
+    }
     TopUpWalletSheet.show(
       context: context,
       currentBalance: currentBalance,
@@ -116,6 +129,8 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
               amount: amount,
               arabic: arabic,
               isWalletTopUp: true,
+              authToken: widget.userToken,
+              api: widget.api,
               venueName: localized(arabic, 'Hagzy In-App Wallet', 'محفظة حجزي'),
               slotTimeFormatted: localized(
                   arabic, 'Instant Wallet Credit', 'شحن فوري للرصيد'),
@@ -124,34 +139,31 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
               receiverIpa: 'hagzy@instapay',
               receiverWallet: '01041570557',
               onPaymentVerified: () async {
-                final newBal = await HagzyWallet.addFunds(amount);
-                widget.onWalletUpdated?.call(newBal);
+                await widget.onRefresh?.call();
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       behavior: SnackBarBehavior.floating,
-                      backgroundColor: kGreen,
+                      backgroundColor: kSnackBarBg,
                       content: Text(localized(
                         arabic,
-                        'Wallet successfully credited with ${amount.toStringAsFixed(0)} EGP! Current Balance: ${newBal.toStringAsFixed(0)} EGP',
-                        'تم شحن المحفظة بنجاح بمبلغ ${amount.toStringAsFixed(0)} ج.م! الرصيد الحالي: ${newBal.toStringAsFixed(0)} ج.م',
+                        'Top-up verified! Your wallet balance has been synced.',
+                        'تم تأكيد شحن المحفظة بنجاح وتحديث رصيدك.',
                       )),
                     ),
                   );
                 }
               },
-              onManualProofSubmitted: (proofMethod, ref) async {
-                final newBal = await HagzyWallet.addFunds(amount);
-                widget.onWalletUpdated?.call(newBal);
+              onManualProofSubmitted: (proofMethod, ref) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       behavior: SnackBarBehavior.floating,
-                      backgroundColor: kGreen,
+                      backgroundColor: kSnackBarBg,
                       content: Text(localized(
                         arabic,
-                        'Top-up reference recorded. ${amount.toStringAsFixed(0)} EGP added to your wallet!',
-                        'تم تسجيل كود التحويل وإضافة ${amount.toStringAsFixed(0)} ج.م لمحفظتك بنجاح!',
+                        'Top-up request submitted. Balance updates once verified.',
+                        'تم إرسال طلب الشحن. يتم تحديث الرصيد فور تأكيد التحويل.',
                       )),
                     ),
                   );
@@ -226,6 +238,10 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
             FilledButton.icon(
               onPressed: () {
                 HagzyHaptics.light();
+                if (!widget.isSignedIn && widget.onGoToSignIn != null) {
+                  widget.onGoToSignIn!.call();
+                  return;
+                }
                 _topUpWalletDialog(balance);
               },
               style: FilledButton.styleFrom(
@@ -433,18 +449,25 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
 
   Widget _buildBookings(BuildContext context) {
     final arabic = widget.arabic;
-    final active = widget.bookings
-        .where((booking) =>
-            !booking.cancelled &&
-            booking.status != 'expired' &&
-            (booking.status != 'pending_payment' ||
-                booking.holdExpiresAt == null ||
-                booking.holdExpiresAt!.isAfter(DateTime.now())))
-        .toList()
+    final now = DateTime.now();
+    bool isUpcomingBooking(Booking b) =>
+        !b.cancelled &&
+        !b.checkedIn &&
+        b.status != 'expired' &&
+        b.endsAt.isAfter(now) &&
+        (b.status != 'pending_payment' ||
+            b.holdExpiresAt == null ||
+            b.holdExpiresAt!.isAfter(now));
+
+    final upcoming = widget.bookings.where(isUpcomingBooking).toList()
       ..sort((a, b) => a.startsAt.compareTo(b.startsAt));
+    final past = widget.bookings.where((b) => !isUpcomingBooking(b)).toList()
+      ..sort((a, b) => b.startsAt.compareTo(a.startsAt));
+    final displayed = _showPastBookings ? past : upcoming;
+
     final isWide =
         MediaQuery.sizeOf(context).width >= HagzyTokens.breakpointTablet;
-    if (active.isEmpty) {
+    if (upcoming.isEmpty && past.isEmpty) {
       return RefreshIndicator(
         onRefresh: widget.onRefresh ?? () async {},
         child: Align(
@@ -614,28 +637,90 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
           const SizedBox(height: 10),
           _buildWalletCard(arabic),
         ],
-        const SizedBox(height: 4),
-        ...active.map((booking) {
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            ChoiceChip(
+              selected: !_showPastBookings,
+              label: Text(
+                localized(
+                  arabic,
+                  'Upcoming (${upcoming.length})',
+                  'القادمة (${upcoming.length})',
+                ),
+              ),
+              onSelected: (_) => setState(() => _showPastBookings = false),
+            ),
+            const SizedBox(width: 8),
+            ChoiceChip(
+              selected: _showPastBookings,
+              label: Text(
+                localized(
+                  arabic,
+                  'Past (${past.length})',
+                  'السابقة (${past.length})',
+                ),
+              ),
+              onSelected: (_) => setState(() => _showPastBookings = true),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (displayed.isEmpty)
+          EmptyCard(
+            icon: Icons.event_available_outlined,
+            title: _showPastBookings
+                ? localized(arabic, 'No Past Bookings', 'لا توجد حجوزات سابقة')
+                : localized(
+                    arabic, 'No Upcoming Bookings', 'لا توجد حجوزات قادمة'),
+            body: _showPastBookings
+                ? localized(
+                    arabic,
+                    'Completed or cancelled reservations appear here.',
+                    'ستظهر هنا الحجوزات المكتملة أو الملغاة.',
+                  )
+                : localized(
+                    arabic,
+                    'Check Past for previous reservations, or explore venues to book.',
+                    'تحقق من السابقة لعرض حجوزاتك الماضية، أو استكشف الأماكن للحجز.',
+                  ),
+            action: _showPastBookings ? null : widget.onExplore,
+            actionLabel: _showPastBookings || widget.onExplore == null
+                ? null
+                : localized(arabic, 'Explore venues', 'استكشف الأماكن'),
+            actionIcon: Icons.explore_outlined,
+          ),
+        ...displayed.map((booking) {
           final venue = widget.venues
               .where((item) => item.id == booking.venueId)
               .firstOrNull;
           final space = venue?.items
               .where((item) => item.id == booking.itemId)
               .firstOrNull;
-          final status = booking.isConfirmed
-              ? localized(arabic, 'Confirmed', 'مؤكد')
-              : booking.isPendingPayment
-                  ? localized(arabic, 'Awaiting Deposit', 'بانتظار العربون')
-                  : booking.isHoldExpired
-                      ? localized(arabic, 'Hold Expired', 'انتهى الحجز المؤقت')
-                      : localized(arabic, 'Confirmed', 'مؤكد');
-          final statusColor = booking.isConfirmed
-              ? kSuccess
-              : booking.isPendingPayment
-                  ? kWarning
-                  : booking.isHoldExpired
-                      ? kMuted
-                      : kSuccess;
+          final status = booking.cancelled
+              ? localized(arabic, 'Cancelled', 'ملغي')
+              : booking.checkedIn
+                  ? localized(arabic, 'Completed', 'مكتمل')
+                  : booking.isConfirmed
+                      ? localized(arabic, 'Confirmed', 'مؤكد')
+                      : booking.isPendingPayment
+                          ? localized(
+                              arabic, 'Awaiting Deposit', 'بانتظار العربون')
+                          : booking.isHoldExpired
+                              ? localized(
+                                  arabic, 'Hold Expired', 'انتهى الحجز المؤقت')
+                              : localized(arabic, 'Past', 'منتهي');
+          final statusColor = booking.cancelled
+              ? kError
+              : booking.checkedIn
+                  ? kMuted
+                  : booking.isConfirmed
+                      ? kSuccess
+                      : booking.isPendingPayment
+                          ? kWarning
+                          : booking.isHoldExpired
+                              ? kMuted
+                              : kSuccess;
           final remainingMin = booking.holdExpiresAt
               ?.difference(DateTime.now())
               .inMinutes
@@ -666,20 +751,24 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                 GracePeriodCountdownBanner(
                   booking: hagzyB,
                   isArabic: arabic,
-                  onCancelUnderGrace: () {
-                    widget.onCancelBooking?.call(booking);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        backgroundColor: kSnackBarBg,
-                        content: Text(
-                          localized(
-                            arabic,
-                            'Booking cancelled within grace period. 100% deposit refunded to your Hagzy Wallet!',
-                            'تم إلغاء الحجز ضمن فترة السماح. تم استرداد العربون ١٠٠٪ فوراً في محفظة حجزي!',
+                  onCancelUnderGrace: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    final ok = await widget.onCancelBooking?.call(booking) ?? false;
+                    if (!mounted) return;
+                    if (ok) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          backgroundColor: kSnackBarBg,
+                          content: Text(
+                            localized(
+                              arabic,
+                              'Booking cancelled within grace period. Deposit refunded to your Hagzy Wallet!',
+                              'تم إلغاء الحجز ضمن فترة السماح. تم استرداد العربون في محفظة حجزي!',
+                            ),
                           ),
                         ),
-                      ),
-                    );
+                      );
+                    }
                   },
                 ),
                 const SizedBox(height: 6),
@@ -1044,8 +1133,12 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                                             arabic,
                                             'Cancel Reservation Hold',
                                             'إلغاء الحجز'),
-                                        onPressed: () =>
-                                            widget.onCancelBooking!(booking),
+                                        style: IconButton.styleFrom(
+                                          minimumSize: const Size(44, 44),
+                                        ),
+                                        onPressed: () async {
+                                          await widget.onCancelBooking!(booking);
+                                        },
                                         icon: Icon(Icons.delete_outline,
                                             color: kMuted),
                                       ),
@@ -1207,6 +1300,60 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                                 label: Text(
                                   _reminderLabel(
                                       booking.reminderOffsetMinutes, arabic),
+                                  style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            if (!booking.cancelled &&
+                                !booking.checkedIn &&
+                                booking.startsAt.isAfter(DateTime.now()))
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    _shareSplitWhatsApp(booking, venue, space),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: kInk,
+                                  side: BorderSide(color: kBorder),
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                ),
+                                icon: Icon(Icons.share_rounded,
+                                    size: 16,
+                                    color: kDarkMode.value ? kVolt : kObsidian),
+                                label: Text(
+                                  booking.splitCount > 1
+                                      ? localized(
+                                          arabic, 'Share Split', 'مشاركة القطّة')
+                                      : localized(arabic, 'Share', 'مشاركة'),
+                                  style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            if (widget.onRescheduleBooking != null &&
+                                !booking.cancelled &&
+                                !booking.checkedIn &&
+                                !booking.isHoldExpired &&
+                                booking.startsAt
+                                        .difference(DateTime.now())
+                                        .inMinutes >=
+                                    120)
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    _showRescheduleModal(booking, venue),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: kInk,
+                                  side: BorderSide(color: kBorder),
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                ),
+                                icon: Icon(Icons.schedule_rounded,
+                                    size: 16,
+                                    color: kDarkMode.value ? kVolt : kObsidian),
+                                label: Text(
+                                  localized(arabic, 'Reschedule', 'تغيير الموعد'),
                                   style: const TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700),
@@ -1857,6 +2004,176 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
         ),
       ),
     );
+  }
+
+  Future<void> _shareSplitWhatsApp(
+      Booking booking, Venue? venue, VenueItem? space) async {
+    final arabic = widget.arabic;
+    final venueTitle = venue != null
+        ? displayLocalizedTitle(venue.name, arabic)
+        : localized(arabic, 'Hagzy Venue', 'مكان في حجزي');
+    final spaceTitle =
+        space != null ? ' (${displayLocalizedTitle(space.name, arabic)})' : '';
+    final count = booking.splitCount > 1 ? booking.splitCount : 1;
+    final perPerson = formatMoney(booking.price / count);
+    final when = formatDateTime(booking.startsAt);
+    final msg = arabic
+        ? 'يلا بينا! حجزنا في $venueTitle$spaceTitle\nالموعد: $when\nالإجمالي: ${formatMoney(booking.price)} ج.م'
+            '${count > 1 ? ' ($perPerson ج.م للفرد × $count)' : ''}'
+            '${venue != null && venue.location.isNotEmpty ? '\nالمنطقة: ${displayLocalizedLocation(venue.location, true)}' : ''}'
+        : 'Squad invite at $venueTitle$spaceTitle!\nWhen: $when\nTotal: ${formatMoney(booking.price)} EGP'
+            '${count > 1 ? ' ($perPerson EGP/person × $count)' : ''}'
+            '${venue != null && venue.location.isNotEmpty ? '\nArea: ${displayLocalizedLocation(venue.location, false)}' : ''}';
+    final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(msg)}');
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _showRescheduleModal(Booking booking, Venue? venue) async {
+    if (widget.onRescheduleBooking == null) return;
+    final arabic = widget.arabic;
+    final durationMinutes =
+        booking.endsAt.difference(booking.startsAt).inMinutes.clamp(30, 240);
+    final now = DateTime.now();
+    var selectedDate = DateTime(
+      booking.startsAt.year,
+      booking.startsAt.month,
+      booking.startsAt.day,
+    );
+    var selectedHour = booking.startsAt.hour;
+    var selectedMinute = booking.startsAt.minute;
+    var submitting = false;
+
+    final saved = await showHagzyAdaptiveModal<bool>(
+      context: context,
+      builder: (ctx, isSheet) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final days = List.generate(
+            14,
+            (i) {
+              final d = now.add(Duration(days: i));
+              return DateTime(d.year, d.month, d.day);
+            },
+          );
+          final candidate = DateTime(
+            selectedDate.year,
+            selectedDate.month,
+            selectedDate.day,
+            selectedHour,
+            selectedMinute,
+          );
+          final isFutureEnough =
+              candidate.difference(DateTime.now()).inMinutes >= 60;
+
+          return HagzyModalCard(
+            isSheet: isSheet,
+            icon: Icons.schedule_rounded,
+            title: localized(arabic, 'Reschedule Booking', 'تعديل موعد الحجز'),
+            subtitle: venue != null
+                ? displayLocalizedTitle(venue.name, arabic)
+                : localized(
+                    arabic, 'Select a new date and start time', 'اختر يوماً ووقتاً جديداً'),
+            onClose: () => Navigator.pop(ctx, false),
+            secondaryLabel: localized(arabic, 'Cancel', 'إلغاء'),
+            onSecondary: submitting ? null : () => Navigator.pop(ctx, false),
+            primaryUseFilledButton: true,
+            primaryLabel: submitting
+                ? localized(arabic, 'Updating...', 'جاري التحديث...')
+                : localized(arabic, 'Confirm New Time', 'تأكيد الموعد الجديد'),
+            onPrimary: (!isFutureEnough || submitting)
+                ? null
+                : () async {
+                    setModalState(() => submitting = true);
+                    final ok = await widget.onRescheduleBooking!(
+                      booking,
+                      candidate,
+                      durationMinutes,
+                    );
+                    if (ctx.mounted) {
+                      Navigator.pop(ctx, ok);
+                    }
+                  },
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  localized(arabic, 'Day', 'اليوم'),
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700, color: kMuted),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 40,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: days.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, idx) {
+                      final d = days[idx];
+                      final isSel = d.year == selectedDate.year &&
+                          d.month == selectedDate.month &&
+                          d.day == selectedDate.day;
+                      return ChoiceChip(
+                        selected: isSel,
+                        label: Text('${d.day}/${d.month}'),
+                        onSelected: (_) => setModalState(() => selectedDate = d),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  localized(arabic, 'Start Time', 'وقت البداية'),
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700, color: kMuted),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (var h = 9; h <= 23; h++) ...[
+                      ChoiceChip(
+                        selected: selectedHour == h && selectedMinute == 0,
+                        label: Text('${h.toString().padLeft(2, '0')}:00'),
+                        onSelected: (_) => setModalState(() {
+                          selectedHour = h;
+                          selectedMinute = 0;
+                        }),
+                      ),
+                    ],
+                  ],
+                ),
+                if (!isFutureEnough) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    localized(
+                      arabic,
+                      'Choose a time at least 1 hour from now.',
+                      'اختر وقتاً بعد ساعة على الأقل من الآن.',
+                    ),
+                    style: TextStyle(color: kError, fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: kSnackBarBg,
+          content: Text(localized(
+            arabic,
+            'Booking time updated successfully!',
+            'تم تعديل موعد الحجز بنجاح!',
+          )),
+        ),
+      );
+    }
   }
 
   Widget _receiptRow(String label, String value,

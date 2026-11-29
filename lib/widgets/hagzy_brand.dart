@@ -125,7 +125,7 @@ class _HagzyArenaSundialPainter extends CustomPainter {
         sunColor = isDarkTheme ? kVermilionBright : kVermilion;
       case HagzyBrandVariant.volt:
         archColor = kPaperCream;
-        sunColor = kPaperCream;
+        sunColor = kVermilionBright;
       case HagzyBrandVariant.light:
         archColor = kObsidian;
         sunColor = kVermilion;
@@ -147,14 +147,14 @@ class _HagzyArenaSundialPainter extends CustomPainter {
     final strokePaint = Paint()
       ..isAntiAlias = true
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 33.0 * s
+      ..strokeWidth = 32.0 * s
       ..strokeCap = StrokeCap.butt
       ..strokeJoin = StrokeJoin.miter
       ..color = archColor;
 
-    // 1. Upper-Left Interlocking Stadium Arch: (48, 190) -> (48, 92) -> 180° arc to (156, 92)
+    // 1. Upper-Left Interlocking Stadium Arch: (48, 188) -> (48, 92) -> 180° arc to (156, 92)
     final upperArch = Path()
-      ..moveTo(48 * s, 190 * s)
+      ..moveTo(48 * s, 188 * s)
       ..lineTo(48 * s, 92 * s)
       ..arcTo(
         Rect.fromCircle(center: Offset(102 * s, 92 * s), radius: 54 * s),
@@ -163,9 +163,9 @@ class _HagzyArenaSundialPainter extends CustomPainter {
         false,
       );
 
-    // 2. Lower-Right Interlocking Stadium Arch: (208, 66) -> (208, 164) -> 180° arc to (100, 164)
+    // 2. Lower-Right Interlocking Stadium Arch: (208, 68) -> (208, 164) -> 180° arc to (100, 164)
     final lowerArch = Path()
-      ..moveTo(208 * s, 66 * s)
+      ..moveTo(208 * s, 68 * s)
       ..lineTo(208 * s, 164 * s)
       ..arcTo(
         Rect.fromCircle(center: Offset(154 * s, 164 * s), radius: 54 * s),
@@ -194,7 +194,7 @@ class _HagzyArenaSundialPainter extends CustomPainter {
     if (cs > 0.01) {
       canvas.drawCircle(
         Offset(128 * s, 128 * s),
-        21.0 * s * cs,
+        20.0 * s * cs,
         Paint()
           ..isAntiAlias = true
           ..color = sunColor,
@@ -263,15 +263,16 @@ class HagzyPrimaryLogo extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                '.',
-                style: TextStyle(
-                  fontSize: compact ? 20 : 24,
-                  fontWeight: FontWeight.w900,
-                  height: 0.9,
-                  color: dotColor,
+              if (!arabic)
+                Text(
+                  '.',
+                  style: TextStyle(
+                    fontSize: compact ? 20 : 24,
+                    fontWeight: FontWeight.w900,
+                    height: 0.9,
+                    color: dotColor,
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -321,14 +322,15 @@ class HagzySecondaryLogo extends StatelessWidget {
                 color: fg,
               ),
             ),
-            Text(
-              '.',
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w900,
-                color: onDark ? kVermilionBright : kVermilion,
+            if (!arabic)
+              Text(
+                '.',
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w900,
+                  color: onDark ? kVermilionBright : kVermilion,
+                ),
               ),
-            ),
           ],
         ),
         if (tagline != null && tagline!.isNotEmpty) ...[

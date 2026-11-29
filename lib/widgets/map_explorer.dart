@@ -53,6 +53,12 @@ class _HagzyMapExplorerState extends State<HagzyMapExplorer> {
     }
   }
 
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
   Future<void> _requestGpsLocation() async {
     if (_locating) return;
     setState(() {

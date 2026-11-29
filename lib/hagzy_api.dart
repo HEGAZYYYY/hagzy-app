@@ -1,8 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
 import 'services/supabase_config.dart';
+
+/// Typed exception surfaced by [HagzyApi] so UI callers can inspect HTTP status codes.
+class HagzyApiException implements Exception {
+  HagzyApiException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => message;
+}
 
 String resolveDefaultApiUrl() {
   const envUrl = String.fromEnvironment('HAGZY_API_URL');
@@ -92,40 +104,20 @@ class HagzyApi {
     String bookingId, {
     required String method,
     required String reference,
+    String? token,
   }) async {
     final cleanRef = reference.trim();
-    final lowerMethod = method.toLowerCase();
-    if (lowerMethod.contains('insta') ||
-        lowerMethod.contains('vodafone') ||
-        lowerMethod.contains('wallet')) {
-      final intentMethod =
-          (lowerMethod.contains('vodafone') || lowerMethod.contains('wallet'))
-              ? 'MOBILE_WALLET'
-              : 'INSTAPAY';
-      try {
-        await _send(
-          'POST',
-          '/api/payments/intent',
-          body: {
-            'bookingId': bookingId,
-            'paymentMethod': intentMethod,
-            'senderIdentifier': cleanRef,
-          },
-        );
-      } catch (_) {
-        // Fallback to payment-proof below if intent creation fails.
-      }
-    }
     final result = await _send(
       'POST',
       '/api/bookings/${Uri.encodeComponent(bookingId)}/payment-proof',
+      token: token,
       body: {
         'method': method,
         'reference': cleanRef,
       },
     );
     try {
-      final latest = await bookingStatus(bookingId);
+      final latest = await bookingStatus(bookingId, token: token);
       return latest;
     } catch (_) {
       return result['booking'] is Map
@@ -141,10 +133,12 @@ class HagzyApi {
     String comment = '',
     String? phone,
     String? bookingId,
+    String? token,
   }) async {
     final result = await _send(
       'POST',
       '/api/venues/${Uri.encodeComponent(venueId)}/reviews',
+      token: token,
       body: {
         'author': author.trim(),
         'rating': rating,
@@ -495,15 +489,68 @@ class HagzyApi {
     );
   }
 
+  Future<Map<String, dynamic>> rescheduleBooking(
+    String bookingId, {
+    required DateTime startTime,
+    required int durationMinutes,
+    required String customerToken,
+  }) async {
+    return _send(
+      'PATCH',
+      '/api/bookings/${Uri.encodeComponent(bookingId)}/reschedule',
+      token: customerToken,
+      body: {
+        'startsAt': startTime.toIso8601String(),
+        'durationMinutes': durationMinutes,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> createPaymentIntent({
+    required String bookingId,
+    required String paymentMethod,
+    String? senderIdentifier,
+    double? amount,
+    bool isTopUp = false,
+    String? token,
+  }) async {
+    return _send(
+      'POST',
+      '/api/payments/intent',
+      token: token,
+      body: {
+        'bookingId': bookingId,
+        'paymentMethod': paymentMethod,
+        if (senderIdentifier != null && senderIdentifier.trim().isNotEmpty)
+          'senderIdentifier': senderIdentifier.trim(),
+        if (amount != null) 'amount': amount,
+        if (isTopUp) 'isTopUp': true,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> getPaymentIntent(
+    String intentId, {
+    String? token,
+  }) async {
+    return _send(
+      'GET',
+      '/api/payments/intent/${Uri.encodeComponent(intentId)}',
+      token: token,
+    );
+  }
+
   /// Creates a FawryPay reference number for a pending booking deposit.
   Future<Map<String, dynamic>> createFawryCheckout(
     String bookingId, {
     required String customerName,
     required String phone,
+    String? token,
   }) async {
     return _send(
       'POST',
       '/api/bookings/${Uri.encodeComponent(bookingId)}/fawry-reference',
+      token: token,
       body: {
         'customerName': customerName.trim(),
         'phone': phone.trim(),
@@ -533,9 +580,15 @@ class HagzyApi {
   }
 
   /// Polls a single booking's current status (public endpoint, no token needed).
-  Future<Map<String, dynamic>> bookingStatus(String bookingId) async {
-    final result =
-        await _send('GET', '/api/bookings/${Uri.encodeComponent(bookingId)}');
+  Future<Map<String, dynamic>> bookingStatus(
+    String bookingId, {
+    String? token,
+  }) async {
+    final result = await _send(
+      'GET',
+      '/api/bookings/${Uri.encodeComponent(bookingId)}',
+      token: token,
+    );
     return result['booking'] is Map
         ? Map<String, dynamic>.from(result['booking'] as Map)
         : const <String, dynamic>{};
@@ -686,46 +739,103 @@ class HagzyApi {
         'Shared Hagzy services are not configured. Build with --dart-define=HAGZY_API_URL=https://your-api.example.com.',
       );
     }
+    const requestTimeout = Duration(seconds: 25);
     final uri = Uri.parse('$baseUrl$path');
     final headers = <String, String>{'Accept': 'application/json'};
     if (body != null) headers['Content-Type'] = 'application/json';
     if (token != null) headers['Authorization'] = 'Bearer $token';
     final encodedBody = body == null ? null : jsonEncode(body);
-    final response = switch (method) {
-      'GET' => await _client.get(uri, headers: headers),
-      'POST' => await _client.post(uri, headers: headers, body: encodedBody),
-      'PUT' => await _client.put(uri, headers: headers, body: encodedBody),
-      'DELETE' => await _client.delete(uri, headers: headers),
-      _ => throw ArgumentError.value(method, 'method', 'Unsupported method'),
-    };
+
+    Future<http.Response> executeOnce() {
+      return switch (method) {
+        'GET' => _client.get(uri, headers: headers).timeout(requestTimeout),
+        'POST' => _client
+            .post(uri, headers: headers, body: encodedBody)
+            .timeout(requestTimeout),
+        'PUT' => _client
+            .put(uri, headers: headers, body: encodedBody)
+            .timeout(requestTimeout),
+        'PATCH' => _client
+            .patch(uri, headers: headers, body: encodedBody)
+            .timeout(requestTimeout),
+        'DELETE' =>
+          _client.delete(uri, headers: headers).timeout(requestTimeout),
+        _ =>
+          throw ArgumentError.value(method, 'method', 'Unsupported method'),
+      };
+    }
+
+    http.Response response;
+    final canRetryGet = method == 'GET';
+    var attempt = 0;
+    while (true) {
+      attempt++;
+      try {
+        response = await executeOnce();
+        final isTransientGateway =
+            response.statusCode == 502 ||
+            response.statusCode == 503 ||
+            response.statusCode == 504;
+        if (canRetryGet && isTransientGateway && attempt == 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          continue;
+        }
+        break;
+      } catch (e) {
+        final isRetryable = e is TimeoutException || e is http.ClientException;
+        if (canRetryGet && isRetryable && attempt == 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          continue;
+        }
+        rethrow;
+      }
+    }
+
     if (response.statusCode < 200 || response.statusCode >= 300) {
       var message = 'Hagzy API returned HTTP ${response.statusCode}.';
       try {
         final decoded = jsonDecode(response.body);
         if (decoded is Map) {
-          final errVal = decoded['error'] ?? decoded['message'] ?? decoded['msg'];
+          final errVal =
+              decoded['error'] ?? decoded['message'] ?? decoded['msg'];
           if (errVal != null && errVal.toString().isNotEmpty) {
             message = errVal.toString();
           }
         }
       } catch (_) {
-        if (response.body.isNotEmpty) message = '$message ${response.body}';
+        final trimmed = response.body.trim();
+        final looksLikeHtml = trimmed.toLowerCase().startsWith('<!doctype') ||
+            trimmed.toLowerCase().startsWith('<html');
+        if (trimmed.isNotEmpty && !looksLikeHtml) {
+          final snippet =
+              trimmed.length > 200 ? '${trimmed.substring(0, 200)}...' : trimmed;
+          message = '$message $snippet';
+        }
       }
       if (response.statusCode == 429) {
         // Never surface raw rate-limit internals to customers.
         message =
             'Too many attempts (HTTP 429). Please wait a minute and try again.';
       }
-      throw Exception(message);
+      throw HagzyApiException(message, statusCode: response.statusCode);
     }
     if (response.statusCode == 204 || response.body.isEmpty) {
       return <String, dynamic>{};
     }
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map) {
-      throw const FormatException(
-          'The Hagzy API returned an unexpected response.');
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) {
+        throw HagzyApiException(
+          'The Hagzy API returned an unexpected response.',
+          statusCode: response.statusCode,
+        );
+      }
+      return Map<String, dynamic>.from(decoded);
+    } on FormatException {
+      throw HagzyApiException(
+        'The Hagzy API returned an unexpected response.',
+        statusCode: response.statusCode,
+      );
     }
-    return Map<String, dynamic>.from(decoded);
   }
 }

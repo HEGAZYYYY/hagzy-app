@@ -106,8 +106,9 @@ export function calculateServerPricing({
   const verifiedServices: any[] = [];
 
   if (Array.isArray(serviceIds)) {
-    for (const sid of serviceIds) {
-      const s = venueServices.find((vs: any) => String(vs.id) === String(sid) || String(vs.name) === String(sid));
+    const uniqueSids = Array.from(new Set(serviceIds.map(sid => String(sid))));
+    for (const sid of uniqueSids) {
+      const s = venueServices.find((vs: any) => String(vs.id) === sid || String(vs.name) === sid);
       if (s) {
         const sPrice = Number(s.price || 0);
         servicesTotal += sPrice;
@@ -149,7 +150,11 @@ export function calculateServerPricing({
 
   const finalPrice = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
   const depositPercent = Math.max(0, Math.min(100, Number(venue.depositPercent !== undefined ? venue.depositPercent : 30)));
-  const requiredDeposit = Math.round((finalPrice * (depositPercent / 100)) * 100) / 100;
+  const calculatedDeposit = Math.round((finalPrice * (depositPercent / 100)) * 100) / 100;
+  // Egyptian mobile wallet & InstaPay rails reject transfers below 5 EGP.
+  const requiredDeposit = depositPercent > 0
+    ? Math.min(finalPrice, Math.max(5, calculatedDeposit))
+    : 0;
 
   const validSplit = Math.max(1, Math.min(50, Math.floor(Number(splitCount) || 1)));
   let dueNow = requiredDeposit;

@@ -89,6 +89,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
   }
 
   static bool _isReviewerEmail(String email) {
+    if (!isReviewerModeAllowed) return false;
     final normalized = email.trim().toLowerCase();
     return normalized == 'reviewer@hagzy.app' ||
         normalized == 'demo@hagzy.app' ||
@@ -127,7 +128,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
     });
 
     try {
-      final isReviewerEmail = _isReviewerEmail(email);
+      final isReviewerEmail = isReviewerModeAllowed && _isReviewerEmail(email);
       if (isReviewerEmail) {
         _otpController.clear();
       } else {
@@ -277,7 +278,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
       double? walletBalance;
       bool? isAdmin;
 
-      final isReviewerEmail = _isReviewerEmail(email);
+      final isReviewerEmail = isReviewerModeAllowed && _isReviewerEmail(email);
       if (isReviewerEmail) {
         if (code != '123456') {
           throw Exception(localized(
@@ -578,8 +579,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
     final arabic = widget.arabic;
     final isWide =
         MediaQuery.sizeOf(context).width >= HagzyTokens.breakpointTablet;
-    const allowDemoShortcut =
-        kDebugMode || bool.fromEnvironment('HAGZY_DEMO_LOGIN');
+    final allowDemoShortcut = isReviewerModeAllowed;
 
     final topControlsRow = Padding(
       padding: const EdgeInsets.only(bottom: 14),
