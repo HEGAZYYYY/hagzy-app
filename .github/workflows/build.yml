@@ -214,7 +214,7 @@ jobs:
             | :--- | :--- | :--- | :--- |
             | **🍎 iPhone / iPad** | [`Hagzy.ipa`](https://github.com/HEGAZYYYY/hagzy-app/releases/download/${{ github.ref_name }}/Hagzy.ipa) | ~7.8 MB | Install in 1 min with [Sideloadly](https://sideloadly.io/) or [AltStore](https://altstore.io/) |
             | **🤖 Android** | [`Hagzy.apk`](https://github.com/HEGAZYYYY/hagzy-app/releases/download/${{ github.ref_name }}/Hagzy.apk) | ~55 MB | Direct 1-tap download & install |
-            | **🌐 Web App** | [Open Web App](https://hagzy-web.onrender.com) | — | Instant access in any browser |
+            | **🌐 Web App** | [Open Web App](https://hagzy.shop) | — | Instant access in any browser |
 
             ### ✨ Key Features
             - 🇪🇬 **Egypt Multi-Vertical**: Padel, Football, Barbershops, and Gaming Lounges across all 27 governorates.
