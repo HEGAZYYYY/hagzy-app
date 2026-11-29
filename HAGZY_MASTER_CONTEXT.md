@@ -201,7 +201,7 @@ These **12 verified venues** are pre-seeded in the app and are ideal for realist
   * Android Deep Link App Links: `https://hagzy.app/venue` (`autoVerify="true"`)
 
 ### B. Contact, Support & Legal Pages
-* **Support & Privacy Email:** `support@hagzy.app`
+* **Support & Privacy Email:** `support@hagzy.shop`
 * **WhatsApp Business:** `+20 102 412 9393` (`201024129393`)
 * **Legal Pages Already Built in `web/`:**
   * `web/privacy.html` (Bilingual AR/EN Privacy Policy)
@@ -375,7 +375,7 @@ These **12 verified venues** are pre-seeded in the app and are ideal for realist
   * `https://hagzy.shop/terms.html` (and `/terms` via `render.yaml`)
   * `https://hagzy.shop/delete-account.html` (and `/delete-account` via `render.yaml`)
   * `https://hagzy.shop/venue/<id>`, `/partner`, `/join/<id>`
-* **Action Needed Before Submitting:** Ensure your `support@hagzy.shop` (Hostinger) inbox is active/forwarded — or update DNS/MX on `hagzy.app` if you prefer using `support@hagzy.app` — so Apple/Google reviewer emails never bounce.
+* **Support & Contact Email:** Legal pages, store metadata, and in-app help copy are unified on `support@hagzy.shop` (verified active Hostinger MX records).
 
 ### D. Great Prompts You Can Give Gemini Using This File
 * *"Using the Hagzy design system (Warm Alabaster `#F7F5F0`, Espresso `#171614`, Vermilion `#E8381C`, Plus Jakarta Sans / Readex Pro) and the 12 seed venues, design a 6-slide Apple App Store 6.9" screenshot storyboard with headlines in English and Egyptian Arabic."*

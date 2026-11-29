@@ -1599,8 +1599,8 @@ Future<void> showHagzyLegalSheet(
                         ),
                         localized(
                           arabic,
-                          'You can permanently delete your Hagzy account and associated data at any time from Profile → Delete Account & Personal Data, or by emailing support@hagzy.app.',
-                          'يمكنك حذف حسابك وكافة بياناتك الشخصية نهائياً في أي وقت من خلال تبويب حسابي ثم اختيار "حذف الحساب والبيانات الشخصية"، أو مراسلة support@hagzy.app.',
+                          'You can permanently delete your Hagzy account and associated data at any time from Profile → Delete Account & Personal Data, or by emailing support@hagzy.shop.',
+                          'يمكنك حذف حسابك وكافة بياناتك الشخصية نهائياً في أي وقت من خلال تبويب حسابي ثم اختيار "حذف الحساب والبيانات الشخصية"، أو مراسلة support@hagzy.shop.',
                         ),
                       ),
                     ] else ...[
@@ -1636,8 +1636,8 @@ Future<void> showHagzyLegalSheet(
                         ),
                         localized(
                           arabic,
-                          'Please arrive on time with your QR check-in pass and follow venue guidelines. For help with any booking, contact support@hagzy.app.',
-                          'يرجى الحضور في الموعد المحدد مع إظهار بطاقة الدخول QR والالتزام بتعليمات المكان. لأي مساعدة تواصل معنا عبر support@hagzy.app.',
+                          'Please arrive on time with your QR check-in pass and follow venue guidelines. For help with any booking, contact support@hagzy.shop.',
+                          'يرجى الحضور في الموعد المحدد مع إظهار بطاقة الدخول QR والالتزام بتعليمات المكان. لأي مساعدة تواصل معنا عبر support@hagzy.shop.',
                         ),
                       ),
                     ],

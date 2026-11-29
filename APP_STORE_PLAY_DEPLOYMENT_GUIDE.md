@@ -41,7 +41,7 @@ Guest Browsing & Account Deletion:
 * **Privacy Policy URL:** `https://hagzy.shop/privacy.html` (clean `/privacy` rewrite also in `render.yaml`)
 * **Terms of Service URL:** `https://hagzy.shop/terms.html` (clean `/terms` rewrite also in `render.yaml`)
 * **Account Deletion URL (Google Play Data Safety):** `https://hagzy.shop/delete-account.html` (clean `/delete-account` rewrite also in `render.yaml`) + in-app deletion inside **Profile → Delete Account & Personal Data**
-* **Support Email Check:** Verify your Hostinger mailbox/alias (`support@hagzy.shop` has active MX records; `hagzy.app` currently has no MX records and points to a parked IP) before entering `support@` in store consoles.
+* **Support Email Check:** Support, privacy, and store listings use `support@hagzy.shop` (verified active MX records on Hostinger).
 * **iOS Privacy Manifest:** `ios/Runner/PrivacyInfo.xcprivacy` (declares `UserDefaults` `CA92.1` + linked Name/Email/Phone + unlinked Coarse Location; `NSPrivacyTracking = false`)
 * **iOS Export Compliance:** `ITSAppUsesNonExemptEncryption = false`
 

@@ -149,7 +149,7 @@ Welcome to Hagzy 1.0!
 - **Sign-In Required:** Yes (Guest browsing also available via "Explore Venues as Guest")
 - **Demo Account Email:** `reviewer@hagzy.app`
 - **Demo Verification Code (OTP):** `123456`
-- **Contact Email:** `support@hagzy.app`
+- **Contact Email:** `support@hagzy.shop`
 - **Review Notes:**
 ```text
 Demo Reviewer Account (No Email Inbox Required):

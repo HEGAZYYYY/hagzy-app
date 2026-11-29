@@ -243,15 +243,23 @@ if (!OFFLINE) {
     warn('MX records for hagzy.shop', 'DNS lookup failed');
   }
 
-  try {
-    const mxApp = await dns.resolveMx('hagzy.app');
-    if (mxApp.length > 0) {
-      pass('MX records for hagzy.app', mxApp.map((m) => m.exchange).join(', '));
-    } else {
-      warn('Support email domain hagzy.app has no MX', 'Verify support@hagzy.shop on Hostinger or configure hagzy.app MX before entering support@hagzy.app in store consoles');
-    }
-  } catch {
-    warn('Support email domain hagzy.app has no MX', 'hagzy.app is parked/no MX — verify support@hagzy.shop mailbox before store submission');
+  const supportEmailFiles = [
+    'web/privacy.html',
+    'web/terms.html',
+    'web/delete-account.html',
+    'lib/widgets/hagzy_components.dart',
+    'store_assets/app_store/app_store_listing_copy.md',
+  ];
+  const deadSupportRefs = supportEmailFiles.filter((rel) =>
+    (readText(rel) || '').includes('support@hagzy.app'),
+  );
+  if (deadSupportRefs.length === 0) {
+    pass('Support email unified on support@hagzy.shop');
+  } else {
+    warn(
+      'Legacy support@hagzy.app reference found',
+      `${deadSupportRefs.join(', ')} (hagzy.app has no MX records)`,
+    );
   }
 }
 
