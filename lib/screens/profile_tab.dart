@@ -996,8 +996,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                 TextSpan(
                   text: localized(
                     arabic,
-                    'Hagzy v1.0.0 · Made with ',
-                    'حجزي v1.0.0 · صُنع بـ ',
+                    'Hagzy v1.0.2 · Made with ',
+                    'حجزي v1.0.2 · صُنع بـ ',
                   ),
                 ),
                 const WidgetSpan(

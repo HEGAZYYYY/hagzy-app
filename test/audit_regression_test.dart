@@ -71,7 +71,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(tester.getSemantics(find.text('Explore')), isNotNull);
       expect(find.bySemanticsLabel(RegExp(r'Explore')), findsWidgets);
-      expect(find.bySemanticsLabel(RegExp(r'POS timeline')), findsWidgets);
+      expect(find.bySemanticsLabel(RegExp(r'POS')), findsWidgets);
       expect(find.text('3'), findsOneWidget);
       semHandle.dispose();
     });

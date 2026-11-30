@@ -31,7 +31,7 @@ WHAT YOU CAN BOOK ON HAGZY
 
 BUILT FOR SPEED & PEACE OF MIND
 • Live Availability & Instant Hold: See real open time slots and lock your spot with a guaranteed 15-minute hold while you complete checkout.
-• Flexible Egyptian Payments: Pay securely with your Hagzy Wallet, InstaPay, Vodafone Cash, Fawry, or bank cards.
+• Flexible Egyptian Payments: Pay securely with your Hagzy Wallet, InstaPay, or Mobile Wallets (Vodafone Cash).
 • Digital QR Check-In Pass: Every confirmed reservation generates a scannable pass with directions and venue details — no paper receipts needed.
 • 10-Minute Grace Period: Plans changed with your squad? Cancel within 10 minutes of confirmation for an instant 100% refund to your Hagzy Wallet.
 • Interactive Map & GPS Discovery: Find the closest open venues around Cairo, Giza, Alexandria, Kafr El Sheikh, Mansoura, and every governorate in Egypt.
@@ -41,7 +41,7 @@ BUILT FOR SPEED & PEACE OF MIND
 FOR VENUE OWNERS & PARTNERS
 Manage your sports club, salon, or gaming lounge right inside Hagzy with the built-in Partner Portal:
 • Real-time POS timeline & walk-in slot blocking
-• Instant QR pass scanning & customer check-in
+• Instant QR link & Booking ID customer check-in
 • Venue editor for courts, rooms, chairs, services, and peak pricing
 • Revenue analytics & automated transfer verification
 
@@ -89,7 +89,7 @@ Welcome to Hagzy 1.0!
 
 مميزات مصممة لراحتك:
 • مواعيد متاحة لحظياً: تصفح الأوقات المفتوحة فعلياً واحجز موعدك بضمان حجز مؤقت لمدة 15 دقيقة أثناء الدفع.
-• طرق دفع مصرية مرنة: ادفع عبر محفظة حجزي، إنستاباي، فودافون كاش، فوري، أو البطاقات البنكية.
+• طرق دفع مصرية مرنة: ادفع عبر محفظة حجزي، إنستاباي، أو المحافظ الإلكترونية (فودافون كاش).
 • بطاقة دخول QR فورية: كل حجز مؤكد يمنحك تذكرة إلكترونية قابلة للمسح مع الاتجاهات وتفاصيل الموعد.
 • فترة سماح 10 دقائق: تغيرت خطة الشلة؟ ألغِ خلال 10 دقائق من التأكيد واسترد العربون 100% فوراً في محفظة حجزي.
 • خريطة تفاعلية وGPS: اكتشف أقرب الأماكن في القاهرة، الجيزة، الإسكندرية، كفر الشيخ، المنصورة، وجميع الـ 27 محافظة.
@@ -99,7 +99,7 @@ Welcome to Hagzy 1.0!
 لأصحاب الملاعب والصالونات والأماكن (بوابة الشركاء):
 أدِر مكانك بالكامل من داخل التطبيق عبر بوابة الشركاء المدمجة:
 • جدول مواعيد فوري وإدارة الحجوزات وحجب الأوقات
-• مسح بطاقات QR وتسجيل حضور العملاء
+• تسجيل حضور العملاء عبر رابط QR أو رقم الحجز
 • تعديل الملاعب والغرف والخدمات وأسعار الذروة
 • تحليلات الإيرادات ومتابعة التحويلات
 
@@ -129,10 +129,10 @@ Welcome to Hagzy 1.0!
 - **Price:** Free (`0.00`)
 - **In-App Purchases:** None (all venue deposits are for physical-world off-platform services — Guideline 3.1.3(e))
 - **Privacy Policy URL:** `https://hagzy.shop/privacy.html`
-- **Support URL:** `https://hagzy.shop/privacy.html`
+- **Support URL:** `https://hagzy.shop/support.html`
 - **Marketing URL:** `https://hagzy.shop`
 - **Copyright:** `© 2026 Hagzy`
-- **Age Rating:** `4+` (no gambling, no alcohol/tobacco, no unrestricted web access, no user-generated public feeds)
+- **Age Rating:** `12+` (includes horror-themed escape room descriptions)
 - **Export Compliance:** `ITSAppUsesNonExemptEncryption = false` (already set in `ios/Runner/Info.plist`)
 
 ### App Privacy Questionnaire (Matches `ios/Runner/PrivacyInfo.xcprivacy`)

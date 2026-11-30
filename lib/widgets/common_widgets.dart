@@ -647,14 +647,14 @@ class FloatingDock extends StatelessWidget {
                 'Bookings' => localized(arabic, 'Bookings', 'حجوزاتي'),
                 'Profile' => localized(arabic, 'Profile', 'حسابي'),
                 'POS timeline' =>
-                  localized(arabic, 'POS timeline', 'المواعيد ونقاط البيع'),
+                  localized(arabic, 'POS', 'المواعيد'),
                 'Manage Venues' => singularPartner
-                    ? localized(arabic, 'My Venue', 'مكاني وملعبي')
-                    : localized(arabic, 'Manage Venues', 'إدارة الأماكن والملاعب'),
+                    ? localized(arabic, 'My Venue', 'مكاني')
+                    : localized(arabic, 'Venues', 'الأماكن'),
                 'Analytics' =>
-                  localized(arabic, 'Analytics', 'الأرباح والتقارير'),
+                  localized(arabic, 'Analytics', 'التقارير'),
                 'Payment Settings' =>
-                  localized(arabic, 'Payment Settings', 'إعدادات الدفع'),
+                  localized(arabic, 'Payouts', 'الدفع'),
                 _ => item.$2,
               },
             ))

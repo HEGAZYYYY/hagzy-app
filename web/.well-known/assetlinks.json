@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.hagzy.app",
+      "sha256_cert_fingerprints": [
+        "84:66:13:26:0B:92:A6:F3:40:9F:60:45:8D:E6:28:C8:9F:CB:20:E5:94:42:16:CB:86:EB:CF:50:6D:4B:03:8C"
+      ]
+    }
+  }
+]

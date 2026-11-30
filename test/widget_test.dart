@@ -97,9 +97,9 @@ void main() {
     await tester.pumpAndSettle();
     await enterAdminPreview(tester);
 
-    await tester.tap(find.text('Manage Venues'));
+    await tester.tap(find.text('Venues'));
     await tester.pumpAndSettle();
-    expect(find.text('Manage Venues'), findsNWidgets(2));
+    expect(find.text('Manage Venues'), findsOneWidget);
     expect(find.text('Your self-service builder'), findsOneWidget);
     await tester.tap(find.text('Add venue'));
     await tester.pumpAndSettle();
@@ -217,8 +217,8 @@ void main() {
     expect(find.text('15-minute reservation hold'), findsOneWidget);
     expect(
         find.text('Not confirmed until payment is verified'), findsOneWidget);
-    expect(find.text('Paymob'), findsOneWidget);
-    expect(find.text('Fawry'), findsOneWidget);
+    expect(find.text('Paymob'), findsNothing);
+    expect(find.text('Fawry'), findsNothing);
     expect(find.text('Pay with Wallet or InstaPay'), findsOneWidget);
     expect(find.text('Continue in WhatsApp'), findsOneWidget);
     expect(
@@ -255,9 +255,9 @@ void main() {
     await tester.pumpWidget(const HagzyApp(adminMode: true));
     await tester.pumpAndSettle();
     await enterAdminPreview(tester);
-    await tester.tap(find.text('Manage Venues'));
+    await tester.tap(find.text('Venues'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('POS timeline').first);
+    await tester.tap(find.text('POS').first);
     await tester.pumpAndSettle();
     expect(find.text('Test Customer'), findsOneWidget);
     expect(find.textContaining('Awaiting deposit · not confirmed'),
@@ -289,7 +289,7 @@ void main() {
     await tester.pumpWidget(const HagzyApp(adminMode: true));
     await tester.pumpAndSettle();
     await enterAdminPreview(tester);
-    await tester.tap(find.text('Manage Venues'));
+    await tester.tap(find.text('Venues'));
     await tester.pumpAndSettle();
     expect(find.text('Nile Padel'), findsOneWidget);
     expect(find.text('Court 1 · Padel court'), findsOneWidget);
@@ -317,12 +317,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Venue owner sign in'), findsOneWidget);
     await enterAdminPreview(tester);
-    await tester.tap(find.text('Manage Venues'));
+    await tester.tap(find.text('Venues'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('POS timeline').first);
+    await tester.tap(find.text('POS').first);
     await tester.pumpAndSettle();
-    expect(find.text('POS timeline'), findsNWidgets(2));
-    await tester.tap(find.text('Payment Settings'));
+    expect(find.text('POS timeline'), findsOneWidget);
+    await tester.tap(find.text('Payouts'));
     await tester.pumpAndSettle();
     expect(find.text('Payments, Gateway & Review Queue'), findsOneWidget);
     expect(find.textContaining('automatic wallet transfers'), findsOneWidget);
@@ -591,9 +591,9 @@ void main() {
     await tester.pumpWidget(const HagzyApp(adminMode: true));
     await tester.pumpAndSettle();
     await enterAdminPreview(tester);
-    await tester.tap(find.text('Manage Venues'));
+    await tester.tap(find.text('Venues'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('POS timeline').first);
+    await tester.tap(find.text('POS').first);
     await tester.pumpAndSettle();
 
     expect(find.text('Omar Hassan'), findsOneWidget);

@@ -428,7 +428,23 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         double? walletBalance;
         String? sessionToken = token;
         bool? isAdmin;
-        if (widget.apiConfigured && token != null) {
+        if (widget.apiConfigured) {
+          if (token == null || token.isEmpty) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(localized(
+                    widget.arabic,
+                    'Could not verify your Google account token. Please try again or use email sign-in.',
+                    'تعذر التحقق من حساب جوجل. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
+                  )),
+                  backgroundColor: kError,
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+            return;
+          }
           try {
             final backendRes = await widget.api.signInWithSocial(
               provider: 'google',
@@ -447,7 +463,18 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                 (backendRes['token'] as String).isNotEmpty) {
               sessionToken = backendRes['token'] as String;
             }
-          } catch (_) {}
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(friendlyError(e, arabic: widget.arabic)),
+                  backgroundColor: kError,
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+            return;
+          }
         }
 
         await widget.onSignIn(
@@ -526,7 +553,23 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         double? walletBalance;
         String? sessionToken = token;
         bool? isAdmin;
-        if (widget.apiConfigured && token != null) {
+        if (widget.apiConfigured) {
+          if (token == null || token.isEmpty) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(localized(
+                    widget.arabic,
+                    'Could not verify your Apple account token. Please try again or use email sign-in.',
+                    'تعذر التحقق من حساب أبل. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
+                  )),
+                  backgroundColor: kError,
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+            return;
+          }
           try {
             final backendRes = await widget.api.signInWithSocial(
               provider: 'apple',
@@ -545,7 +588,18 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                 (backendRes['token'] as String).isNotEmpty) {
               sessionToken = backendRes['token'] as String;
             }
-          } catch (_) {}
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(friendlyError(e, arabic: widget.arabic)),
+                  backgroundColor: kError,
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+            return;
+          }
         }
 
         await widget.onSignIn(

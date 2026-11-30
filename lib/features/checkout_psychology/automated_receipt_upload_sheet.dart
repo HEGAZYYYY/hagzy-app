@@ -15,7 +15,7 @@ class AutomatedReceiptUploadSheet extends StatefulWidget {
     super.key,
     required this.booking,
     this.instapayAddress = 'hagzy@instapay',
-    this.walletNumber = '01012345678',
+    this.walletNumber = '01041570557',
     this.existingOcrRefs = const {},
     required this.onVerified,
     this.isArabic = false,
