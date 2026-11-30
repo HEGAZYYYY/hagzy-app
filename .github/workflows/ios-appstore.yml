@@ -157,7 +157,7 @@ jobs:
           fi
           flutter build ios --release --no-codesign --config-only \
             --dart-define=HAGZY_API_URL=https://qgimngblsrfgzavuxpde.supabase.co/functions/v1/hagzy-api \
-            "${EXTRA_ARGS[@]}"
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
           cd ios
           pod install --repo-update
           cd ..
