@@ -837,7 +837,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 4,
-          runSpacing: 2,
+          runSpacing: 0,
           children: [
             Text(
               localized(
@@ -845,53 +845,57 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                 'By continuing, you agree to our',
                 'بالمتابعة فإنك توافق على',
               ),
-              style: TextStyle(fontSize: 12, color: kMuted),
+              style: TextStyle(fontSize: 12, color: kMuted, height: 1.4),
             ),
-            TextButton(
+            InkWell(
               key: const Key('login_terms_link'),
-              onPressed: () => showHagzyLegalSheet(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => showHagzyLegalSheet(
                 context,
                 arabic: arabic,
                 isPrivacy: false,
                 apiBaseUrl: widget.api.baseUrl,
               ),
-              style: TextButton.styleFrom(
-                foregroundColor: kInk,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                minimumSize: const Size(44, 44),
-              ),
-              child: Text(
-                localized(arabic, 'Terms of Service', 'شروط الاستخدام'),
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  decoration: TextDecoration.underline,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+                child: Text(
+                  localized(arabic, 'Terms of Service', 'شروط الاستخدام'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: kInk,
+                    decoration: TextDecoration.underline,
+                    height: 1.4,
+                  ),
                 ),
               ),
             ),
             Text(
               localized(arabic, 'and', 'و'),
-              style: TextStyle(fontSize: 12, color: kMuted),
+              style: TextStyle(fontSize: 12, color: kMuted, height: 1.4),
             ),
-            TextButton(
+            InkWell(
               key: const Key('login_privacy_link'),
-              onPressed: () => showHagzyLegalSheet(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => showHagzyLegalSheet(
                 context,
                 arabic: arabic,
                 isPrivacy: true,
                 apiBaseUrl: widget.api.baseUrl,
               ),
-              style: TextButton.styleFrom(
-                foregroundColor: kInk,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                minimumSize: const Size(44, 44),
-              ),
-              child: Text(
-                localized(arabic, 'Privacy Policy', 'سياسة الخصوصية'),
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  decoration: TextDecoration.underline,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+                child: Text(
+                  localized(arabic, 'Privacy Policy', 'سياسة الخصوصية'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: kInk,
+                    decoration: TextDecoration.underline,
+                    height: 1.4,
+                  ),
                 ),
               ),
             ),
@@ -1018,7 +1022,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                                   fontSize: 40,
                                   fontWeight: FontWeight.w800,
                                   color: Colors.white,
-                                  letterSpacing: -1.0,
+                                  letterSpacing: arabic ? 0 : -0.7,
                                   height: arabic ? 1.22 : 1.08,
                                 ),
                               ),
@@ -1388,6 +1392,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
               'We will send a 6-digit verification code to your email',
               'سنرسل كود تحقق مكون من 6 أرقام إلى بريدك الإلكتروني',
             ),
+            helperMaxLines: 2,
           ),
         ),
         if (_errorMessage != null) ...[

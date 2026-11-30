@@ -1828,7 +1828,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                                 fontSize: 12.0,
                                 fontWeight: FontWeight.w900,
                                 color: kGreen,
-                                letterSpacing: 0.8,
+                                letterSpacing: arabic ? 0 : 0.5,
                               ),
                             ),
                             Text(

@@ -66,7 +66,7 @@ class HagzyMonoTag extends StatelessWidget {
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
                 color: fg,
-                letterSpacing: 0.7,
+                letterSpacing: 0.35,
                 arabic: isArabicMode,
               ),
             ),

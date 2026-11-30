@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 export 'tokens.dart';
-import 'google_fonts_stub.dart' if (dart.library.html) 'google_fonts_web.dart';
+import 'google_fonts_web.dart';
 import 'tokens.dart';
 
 // ---------------------------------------------------------------------------
@@ -319,6 +319,22 @@ class HagzyTheme {
 
   static const List<String> emojiFontFallbacks = _bilingualFallbacks;
 
+  static TextTheme _applyCleanBodySpacing(TextTheme base, bool arabic) =>
+      base.copyWith(
+        bodyLarge:
+            (base.bodyLarge ?? const TextStyle()).copyWith(letterSpacing: 0),
+        bodyMedium:
+            (base.bodyMedium ?? const TextStyle()).copyWith(letterSpacing: 0),
+        bodySmall:
+            (base.bodySmall ?? const TextStyle()).copyWith(letterSpacing: 0),
+        labelLarge:
+            (base.labelLarge ?? const TextStyle()).copyWith(letterSpacing: 0),
+        labelMedium: (base.labelMedium ?? const TextStyle())
+            .copyWith(letterSpacing: arabic ? 0 : 0.05),
+        labelSmall:
+            (base.labelSmall ?? const TextStyle()).copyWith(letterSpacing: 0),
+      );
+
   static TextTheme buildTextTheme(BuildContext context, bool arabic) {
     final base = Theme.of(context).textTheme;
     final isDark = kDarkMode.value;
@@ -376,27 +392,35 @@ class HagzyTheme {
           bodyLarge: (fontThemed.bodyLarge ?? const TextStyle()).copyWith(
             fontSize: HagzyTokens.fontMd,
             fontWeight: FontWeight.w500,
+            letterSpacing: 0,
             height: bodyHeight,
           ),
           bodyMedium: (fontThemed.bodyMedium ?? const TextStyle()).copyWith(
             fontSize: HagzyTokens.fontBase,
             fontWeight: FontWeight.w500,
+            letterSpacing: 0,
             height: bodyHeight,
           ),
           bodySmall: (fontThemed.bodySmall ?? const TextStyle()).copyWith(
             fontSize: HagzyTokens.fontXs,
             fontWeight: FontWeight.w500,
+            letterSpacing: 0,
             height: bodyHeight,
           ),
           labelLarge: (fontThemed.labelLarge ?? const TextStyle()).copyWith(
             fontSize: HagzyTokens.fontBase,
             fontWeight: FontWeight.w700,
-            letterSpacing: arabic ? 0 : 0.05,
+            letterSpacing: 0,
           ),
           labelMedium: (fontThemed.labelMedium ?? const TextStyle()).copyWith(
             fontSize: HagzyTokens.fontXs,
             fontWeight: FontWeight.w700,
-            letterSpacing: arabic ? 0 : 0.15,
+            letterSpacing: arabic ? 0 : 0.05,
+          ),
+          labelSmall: (fontThemed.labelSmall ?? const TextStyle()).copyWith(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0,
           ),
         )
         .apply(
@@ -452,10 +476,12 @@ class HagzyTheme {
       ),
       textTheme: _isTest
           ? null
-          : (isArabicMode
+          : _applyCleanBodySpacing(
+              isArabicMode
                   ? GoogleFonts.readexProTextTheme(const TextTheme())
-                  : GoogleFonts.plusJakartaSansTextTheme(const TextTheme()))
-              .apply(
+                  : GoogleFonts.plusJakartaSansTextTheme(const TextTheme()),
+              isArabicMode,
+            ).apply(
               bodyColor: lightInk,
               displayColor: lightInk,
               fontFamilyFallback: emojiFontFallbacks,
@@ -859,11 +885,13 @@ class HagzyTheme {
       ),
       textTheme: _isTest
           ? null
-          : (isArabicMode
+          : _applyCleanBodySpacing(
+              isArabicMode
                   ? GoogleFonts.readexProTextTheme(ThemeData.dark().textTheme)
                   : GoogleFonts.plusJakartaSansTextTheme(
-                      ThemeData.dark().textTheme))
-              .apply(
+                      ThemeData.dark().textTheme),
+              isArabicMode,
+            ).apply(
               bodyColor: darkText,
               displayColor: darkText,
               fontFamilyFallback: emojiFontFallbacks,
@@ -1047,7 +1075,7 @@ class HagzyTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         elevation: 0,
-        backgroundColor: const Color(0xFF1F352D),
+        backgroundColor: const Color(0xFF24211E),
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),

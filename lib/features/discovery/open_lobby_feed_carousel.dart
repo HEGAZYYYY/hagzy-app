@@ -47,10 +47,10 @@ class OpenLobbyFeedCarousel extends StatelessWidget {
                   const SizedBox(width: 8),
                   Text(
                     isArabic ? 'كمّل العدد • مطلوب منافس' : 'Open Lobbies & Challengers',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 15,
-                      letterSpacing: 0.1,
+                      letterSpacing: isArabic ? 0 : 0.1,
                     ),
                   ),
                 ],

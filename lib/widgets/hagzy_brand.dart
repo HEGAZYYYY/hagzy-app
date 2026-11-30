@@ -341,7 +341,7 @@ class HagzySecondaryLogo extends StatelessWidget {
             style: hagzyMonoStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              letterSpacing: arabic ? 0.2 : 1.6,
+              letterSpacing: arabic ? 0.0 : 0.8,
               color: onDark ? kPaperCream.withValues(alpha: 0.72) : kMuted,
               arabic: arabic,
             ),

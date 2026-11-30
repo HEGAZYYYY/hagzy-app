@@ -1607,7 +1607,7 @@ class _BookTabState extends State<BookTab> {
                             color: kMuted,
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            letterSpacing: 0.2,
+                            letterSpacing: widget.arabic ? 0 : 0.2,
                           ),
                           children: [
                             TextSpan(
@@ -2506,10 +2506,8 @@ class _BookTabState extends State<BookTab> {
                                                             alignment: AlignmentDirectional.centerEnd,
                                                             child: FilledButton.icon(
                                                               onPressed: () => _selectSpace(room.id),
-                                                              icon: Icon(
-                                                                widget.arabic
-                                                                    ? Icons.arrow_back_rounded
-                                                                    : Icons.arrow_forward_rounded,
+                                                              icon: const Icon(
+                                                                Icons.arrow_forward_rounded,
                                                                 size: 16,
                                                                 color: Colors.white,
                                                               ),
@@ -2581,7 +2579,7 @@ class _BookTabState extends State<BookTab> {
                                                 child: Row(
                                                   mainAxisSize: MainAxisSize.min,
                                                   children: [
-                                                    Icon(widget.arabic ? Icons.arrow_forward_ios_rounded : Icons.arrow_back_ios_rounded, size: 13, color: kInk),
+                                                    Icon(Icons.arrow_back_ios_rounded, size: 13, color: kInk),
                                                     const SizedBox(width: 4),
                                                     Text(
                                                       localized(widget.arabic, 'Back to Rooms', 'العودة للغرف'),
@@ -4069,7 +4067,7 @@ class _BookTabState extends State<BookTab> {
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                     color: kMuted,
-                    letterSpacing: 0.2,
+                    letterSpacing: arabic ? 0 : 0.2,
                   ),
                 ),
                 const Spacer(),
@@ -4352,9 +4350,7 @@ class ReservationQuote extends StatelessWidget {
                       onReserve!();
                     },
               icon: Icon(
-                arabic
-                    ? Icons.arrow_back_rounded
-                    : Icons.arrow_forward_rounded,
+                Icons.arrow_forward_rounded,
                 size: 18,
                 color: onReserve == null ? kMuted : Colors.white,
               ),
@@ -5396,9 +5392,7 @@ class VenueBrowseCard extends StatelessWidget {
                               child: Icon(
                                 selected
                                     ? Icons.close_rounded
-                                    : (arabic
-                                        ? Icons.arrow_back_rounded
-                                        : Icons.arrow_forward_rounded),
+                                    : Icons.arrow_forward_rounded,
                                 size: 16,
                                 color: Colors.white,
                               ),

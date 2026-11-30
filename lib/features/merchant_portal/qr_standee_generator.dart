@@ -85,7 +85,7 @@ class QrStandeeGenerator extends StatelessWidget {
                         color: Color(0xFF0B131E),
                         fontWeight: FontWeight.w900,
                         fontSize: 17,
-                        letterSpacing: 0.8,
+                        letterSpacing: 0,
                       ),
                     ),
                   ],

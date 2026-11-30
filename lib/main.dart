@@ -4294,11 +4294,11 @@ class _HagzyHomeState extends State<HagzyHome> {
                       'SERVICE CODE: 78890 · HAGZY EGYPT',
                       'كود الخدمة: 78890 · حجزي مصر',
                     ),
-                    style: const TextStyle(
-                      color: Color(0xFFA7F3D0),
+                    style: TextStyle(
+                      color: const Color(0xFFA7F3D0),
                       fontSize: 12.0,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: 0.7,
+                      letterSpacing: arabic ? 0 : 0.4,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -5474,7 +5474,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                                     fontSize: 18,
                                     fontWeight: FontWeight.w900,
                                     color: kInk,
-                                    letterSpacing: -0.3,
+                                    letterSpacing: ar ? 0 : -0.3,
                                   ),
                                 ),
                                 const SizedBox(height: 3),
@@ -7271,7 +7271,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                         style: TextStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.w900,
-                          letterSpacing: -0.6,
+                          letterSpacing: ar ? 0 : -0.5,
                           color: kInk,
                         ),
                       ),

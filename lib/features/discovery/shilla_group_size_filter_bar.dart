@@ -31,10 +31,10 @@ class ShillaGroupSizeFilterBar extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 isArabic ? 'حجم الشلة (تصفية فورية)' : 'Shilla Group Size',
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 13,
-                  letterSpacing: 0.2,
+                  letterSpacing: isArabic ? 0 : 0.2,
                 ),
               ),
             ],
