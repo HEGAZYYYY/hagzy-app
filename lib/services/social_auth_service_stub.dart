@@ -5,12 +5,20 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'supabase_config.dart';
 
+const String kGoogleServerClientId = String.fromEnvironment(
+  'GOOGLE_SERVER_CLIENT_ID',
+  defaultValue:
+      '112586231867-1h3nmb49t5f0m970vt8mna0bfn9kvl9r.apps.googleusercontent.com',
+);
+
 bool _googleInitialized = false;
 
 Future<void> _ensureGoogleSignInInitialized() async {
   if (_googleInitialized) return;
   try {
-    await GoogleSignIn.instance.initialize();
+    await GoogleSignIn.instance.initialize(
+      serverClientId: kGoogleServerClientId,
+    );
     _googleInitialized = true;
   } catch (e) {
     if (kDebugMode) debugPrint('GoogleSignIn.initialize note: $e');

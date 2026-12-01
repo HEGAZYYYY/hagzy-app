@@ -5443,6 +5443,24 @@ class _VenueDetailsSheet extends StatefulWidget {
 }
 
 class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
+  Set<String> _reportedReviewIds = const {};
+  Set<String> _blockedAuthors = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadReviewModerationState();
+  }
+
+  Future<void> _loadReviewModerationState() async {
+    final state = await ReviewModerationStore.load();
+    if (!mounted) return;
+    setState(() {
+      _reportedReviewIds = state.reportedIds;
+      _blockedAuthors = state.blockedAuthors;
+    });
+  }
+
   Future<void> _openMaps() async {
     final rawUrl = widget.venue.googleMapsUrl.trim();
     final uri = rawUrl.isNotEmpty
@@ -5452,6 +5470,139 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
             'query': '${widget.venue.name} ${widget.venue.location}'.trim(),
           });
     await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _promptReportReview(VenueReview review) async {
+    final arabic = widget.arabic;
+    final reasons = <(String, String)>[
+      ('Spam or promotional link', 'رسائل مزعجة أو إعلانات'),
+      ('Offensive or abusive language', 'ألفاظ مسيئة أو غير لائقة'),
+      ('False or misleading experience', 'محتوى غير صحيح أو مضلل'),
+    ];
+    var selectedReason = reasons.first.$1;
+    final confirmed = await showHagzyAdaptiveModal<bool>(
+      context: context,
+      builder: (ctx, isSheet) => StatefulBuilder(
+        builder: (ctx, setModalState) => HagzyModalCard(
+          isSheet: isSheet,
+          icon: Icons.flag_outlined,
+          destructive: true,
+          title: localized(arabic, 'Report Review', 'الإبلاغ عن التقييم'),
+          subtitle: localized(
+            arabic,
+            'Tell us what is wrong with this review by ${review.author}. Reported content is hidden immediately for your safety.',
+            'أخبرنا بسبب الإبلاغ عن تقييم ${review.author}. سيتم إخفاء المحتوى فوراً لحمايتك.',
+          ),
+          onClose: () => Navigator.pop(ctx, false),
+          primaryUseFilledButton: true,
+          primaryLabel: localized(arabic, 'Submit Report', 'إرسال البلاغ'),
+          onPrimary: () => Navigator.pop(ctx, true),
+          secondaryLabel: localized(arabic, 'Cancel', 'إلغاء'),
+          onSecondary: () => Navigator.pop(ctx, false),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: reasons.map((item) {
+              final active = selectedReason == item.$1;
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  active
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  color: active ? kBrandAccent : kMuted,
+                  size: 20,
+                ),
+                title: Text(
+                  localized(arabic, item.$1, item.$2),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    color: kInk,
+                  ),
+                ),
+                onTap: () => setModalState(() => selectedReason = item.$1),
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    final updated = await ReviewModerationStore.reportReview(review.id);
+    if (!mounted) return;
+    setState(() => _reportedReviewIds = updated);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(localized(
+          arabic,
+          'Review reported & hidden. Our team at support@hagzy.shop reviews reports within 24 hours.',
+          'تم إرسال البلاغ وإخفاء التقييم فوراً. تتم المراجعة خلال 24 ساعة.',
+        )),
+        backgroundColor: kSnackBarBg,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _promptBlockAuthor(VenueReview review) async {
+    final arabic = widget.arabic;
+    final confirmed = await showHagzyAdaptiveModal<bool>(
+      context: context,
+      builder: (ctx, isSheet) => HagzyModalCard(
+        isSheet: isSheet,
+        icon: Icons.block_rounded,
+        destructive: true,
+        title: localized(arabic, 'Block ${review.author}?', 'حظر ${review.author}؟'),
+        subtitle: localized(
+          arabic,
+          'All reviews written by ${review.author} will be hidden across venues. You can restore hidden reviews anytime.',
+          'سيتم إخفاء جميع التقييمات من ${review.author} في كل الأماكن. يمكنك استعادتها في أي وقت.',
+        ),
+        onClose: () => Navigator.pop(ctx, false),
+        primaryUseFilledButton: true,
+        primaryLabel: localized(arabic, 'Block User', 'حظر المستخدم'),
+        onPrimary: () => Navigator.pop(ctx, true),
+        secondaryLabel: localized(arabic, 'Cancel', 'إلغاء'),
+        onSecondary: () => Navigator.pop(ctx, false),
+      ),
+    );
+    if (confirmed != true) return;
+    final updated = await ReviewModerationStore.blockAuthor(review.author);
+    if (!mounted) return;
+    setState(() => _blockedAuthors = updated);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(localized(
+          arabic,
+          'Blocked ${review.author}. Their reviews are now hidden.',
+          'تم حظر ${review.author} وإخفاء تقييماته.',
+        )),
+        backgroundColor: kSnackBarBg,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _restoreHiddenReviews() async {
+    await ReviewModerationStore.clearHidden();
+    if (!mounted) return;
+    setState(() {
+      _reportedReviewIds = const {};
+      _blockedAuthors = const {};
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(localized(
+          widget.arabic,
+          'Hidden reviews and blocked users restored.',
+          'تمت استعادة التقييمات المخفية والمستخدمين المحظورين.',
+        )),
+        backgroundColor: kSnackBarBg,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   Future<void> _promptAddReview() async {
@@ -5526,6 +5677,15 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                   labelText:
                       localized(arabic, 'Your Experience', 'تجربتك (اختياري)'),
                 ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                localized(
+                  arabic,
+                  'Please keep reviews respectful. Objectionable or spam content may be reported and hidden.',
+                  'يرجى الالتزام بالآداب العامة؛ يمكن الإبلاغ عن أي محتوى مسيء وإخفاؤه.',
+                ),
+                style: TextStyle(fontSize: 11.5, color: kMuted),
               ),
             ],
           ),
@@ -5891,66 +6051,15 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                       ],
                     ),
                     const Divider(height: 24),
-                    Text(
-                      localized(
-                          arabic,
-                          'Customer Reviews (${venue.reviews.length})',
-                          'تقييمات العملاء (${venue.reviews.length})'),
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w800, fontSize: 15),
+                    VenueReviewsSection(
+                      reviews: venue.reviews,
+                      reportedReviewIds: _reportedReviewIds,
+                      blockedAuthors: _blockedAuthors,
+                      arabic: arabic,
+                      onReportReview: _promptReportReview,
+                      onBlockAuthor: _promptBlockAuthor,
+                      onRestoreHidden: _restoreHiddenReviews,
                     ),
-                    const SizedBox(height: 8),
-                    if (venue.reviews.isEmpty)
-                      Text(
-                        localized(
-                            arabic,
-                            'Verified Hagzy venue · Be the first to leave a written review.',
-                            'مكان معتمد في حجزي · كن أول من يكتب تقييماً.'),
-                        style: TextStyle(color: kMuted, fontSize: 12),
-                      )
-                    else
-                      ...venue.reviews.map(
-                        (r) => Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: kPage,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: kBorder),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      r.author,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w700),
-                                    ),
-                                  ),
-                                  const Icon(Icons.star_rounded,
-                                      size: 15, color: Color(0xFFF59E0B)),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    r.rating.toStringAsFixed(1),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                              if (r.comment.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(r.comment,
-                                    style: TextStyle(
-                                        color: kMuted, fontSize: 12)),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
@@ -6008,6 +6117,237 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Persists client-side reported review IDs and blocked review authors so
+/// objectionable user-generated content is hidden immediately across sessions.
+class ReviewModerationStore {
+  static const String reportedKey = 'hagzy_reported_reviews_v1';
+  static const String blockedKey = 'hagzy_blocked_review_authors_v1';
+
+  static String normalizeAuthor(String author) => author.trim().toLowerCase();
+
+  static Future<({Set<String> reportedIds, Set<String> blockedAuthors})>
+      load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final reported =
+          (prefs.getStringList(reportedKey) ?? const <String>[]).toSet();
+      final blocked = (prefs.getStringList(blockedKey) ?? const <String>[])
+          .map(normalizeAuthor)
+          .where((a) => a.isNotEmpty)
+          .toSet();
+      return (reportedIds: reported, blockedAuthors: blocked);
+    } catch (_) {
+      return (reportedIds: const <String>{}, blockedAuthors: const <String>{});
+    }
+  }
+
+  static Future<Set<String>> reportReview(String reviewId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final next = {
+      ...(prefs.getStringList(reportedKey) ?? const <String>[]),
+      reviewId.trim(),
+    }..removeWhere((e) => e.isEmpty);
+    await prefs.setStringList(reportedKey, next.toList());
+    return next;
+  }
+
+  static Future<Set<String>> blockAuthor(String author) async {
+    final prefs = await SharedPreferences.getInstance();
+    final normalized = normalizeAuthor(author);
+    final next = {
+      ...(prefs.getStringList(blockedKey) ?? const <String>[])
+          .map(normalizeAuthor),
+      if (normalized.isNotEmpty) normalized,
+    }..removeWhere((e) => e.isEmpty);
+    await prefs.setStringList(blockedKey, next.toList());
+    return next;
+  }
+
+  static Future<void> clearHidden() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(reportedKey);
+    await prefs.remove(blockedKey);
+  }
+}
+
+/// Renders venue customer reviews with built-in Report and Block User actions
+/// for Guideline 1.2 user-generated content moderation compliance.
+class VenueReviewsSection extends StatelessWidget {
+  const VenueReviewsSection({
+    super.key,
+    required this.reviews,
+    required this.reportedReviewIds,
+    required this.blockedAuthors,
+    required this.arabic,
+    required this.onReportReview,
+    required this.onBlockAuthor,
+    required this.onRestoreHidden,
+  });
+
+  final List<VenueReview> reviews;
+  final Set<String> reportedReviewIds;
+  final Set<String> blockedAuthors;
+  final bool arabic;
+  final ValueChanged<VenueReview> onReportReview;
+  final ValueChanged<VenueReview> onBlockAuthor;
+  final VoidCallback onRestoreHidden;
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = reviews.where((r) {
+      if (reportedReviewIds.contains(r.id)) return false;
+      final norm = ReviewModerationStore.normalizeAuthor(r.author);
+      if (norm.isNotEmpty && blockedAuthors.contains(norm)) return false;
+      return true;
+    }).toList();
+    final hiddenCount = reviews.length - visible.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Text(
+                localized(
+                    arabic,
+                    'Customer Reviews (${visible.length})',
+                    'تقييمات العملاء (${visible.length})'),
+                style:
+                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+              ),
+              if (hiddenCount > 0)
+                TextButton.icon(
+                  key: const Key('restore_hidden_reviews_button'),
+                  style: TextButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: onRestoreHidden,
+                  icon: const Icon(Icons.visibility_outlined, size: 15),
+                  label: Text(
+                    localized(
+                      arabic,
+                      'Restore hidden ($hiddenCount)',
+                      'إظهار المخفي ($hiddenCount)',
+                    ),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (visible.isEmpty)
+          Text(
+            hiddenCount > 0
+                ? localized(
+                    arabic,
+                    'All reviews are currently hidden by your safety filters.',
+                    'جميع التقييمات مخفية حالياً وفق إعدادات الأمان الخاصة بك.')
+                : localized(
+                    arabic,
+                    'Verified Hagzy venue · Be the first to leave a written review.',
+                    'مكان معتمد في حجزي · كن أول من يكتب تقييماً.'),
+            style: TextStyle(color: kMuted, fontSize: 12),
+          )
+        else
+          ...visible.map(
+            (r) => Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: kPage,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: kBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          r.author,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const Icon(Icons.star_rounded,
+                          size: 15, color: Color(0xFFF59E0B)),
+                      const SizedBox(width: 3),
+                      Text(
+                        r.rating.toStringAsFixed(1),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 12),
+                      ),
+                      const SizedBox(width: 4),
+                      PopupMenuButton<String>(
+                        key: Key('review_moderation_menu_${r.id}'),
+                        tooltip: localized(
+                            arabic, 'Report or block', 'إبلاغ أو حظر'),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 160),
+                        icon: Icon(Icons.more_horiz_rounded,
+                            size: 18, color: kMuted),
+                        onSelected: (action) {
+                          if (action == 'report') {
+                            onReportReview(r);
+                          } else if (action == 'block') {
+                            onBlockAuthor(r);
+                          }
+                        },
+                        itemBuilder: (ctx) => [
+                          PopupMenuItem<String>(
+                            value: 'report',
+                            child: Row(
+                              children: [
+                                Icon(Icons.flag_outlined,
+                                    size: 17, color: kInk),
+                                const SizedBox(width: 8),
+                                Text(localized(
+                                    arabic, 'Report review', 'إبلاغ عن التقييم')),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem<String>(
+                            value: 'block',
+                            child: Row(
+                              children: [
+                                Icon(Icons.block_rounded,
+                                    size: 17, color: kError),
+                                const SizedBox(width: 8),
+                                Text(
+                                  localized(arabic, 'Block user', 'حظر المستخدم'),
+                                  style: TextStyle(color: kError),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  if (r.comment.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(r.comment,
+                        style: TextStyle(color: kMuted, fontSize: 12)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

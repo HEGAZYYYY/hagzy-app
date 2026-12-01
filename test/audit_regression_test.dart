@@ -5,8 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hagzy_app/features/merchant_portal/goal_gradient_onboarding_screen.dart';
 import 'package:hagzy_app/models/models.dart';
 import 'package:hagzy_app/screens/admin_workspace.dart';
+import 'package:hagzy_app/screens/book_tab.dart';
+import 'package:hagzy_app/services/social_auth_service_stub.dart';
 import 'package:hagzy_app/theme/hagzy_theme.dart';
 import 'package:hagzy_app/widgets/common_widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Audit Regression Checks', () {
@@ -273,6 +276,92 @@ void main() {
       expect(createdVenue.city, 'Alexandria');
       expect(createdVenue.lat, closeTo(31.2001, 0.01));
       expect(createdVenue.lng, closeTo(29.9187, 0.01));
+    });
+
+    test('ReviewModerationStore persists reported reviews and blocked authors',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      expect(kGoogleServerClientId, contains('112586231867'));
+
+      final reported = await ReviewModerationStore.reportReview('rev-spam-1');
+      expect(reported, contains('rev-spam-1'));
+
+      final blocked =
+          await ReviewModerationStore.blockAuthor('Abusive User ');
+      expect(blocked, contains('abusive user'));
+
+      final loaded = await ReviewModerationStore.load();
+      expect(loaded.reportedIds, contains('rev-spam-1'));
+      expect(loaded.blockedAuthors, contains('abusive user'));
+
+      await ReviewModerationStore.clearHidden();
+      final cleared = await ReviewModerationStore.load();
+      expect(cleared.reportedIds, isEmpty);
+      expect(cleared.blockedAuthors, isEmpty);
+    });
+
+    testWidgets(
+        'VenueReviewsSection filters hidden reviews, opens Report/Block menu, and restores',
+        (tester) async {
+      final reviews = [
+        VenueReview(
+          id: 'rev-1',
+          author: 'Karim',
+          rating: 5.0,
+          comment: 'Great padel courts!',
+        ),
+        VenueReview(
+          id: 'rev-2',
+          author: 'SpamBot',
+          rating: 1.0,
+          comment: 'Buy followers',
+        ),
+      ];
+      String? reportedId;
+      String? blockedAuthor;
+      var restored = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HagzyTheme.lightTheme(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: VenueReviewsSection(
+                reviews: reviews,
+                reportedReviewIds: const {'rev-2'},
+                blockedAuthors: const {},
+                arabic: false,
+                onReportReview: (r) => reportedId = r.id,
+                onBlockAuthor: (r) => blockedAuthor = r.author,
+                onRestoreHidden: () => restored = true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Customer Reviews (1)'), findsOneWidget);
+      expect(find.text('Karim'), findsOneWidget);
+      expect(find.text('SpamBot'), findsNothing);
+      expect(find.byKey(const Key('restore_hidden_reviews_button')),
+          findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('review_moderation_menu_rev-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Report review'));
+      await tester.pumpAndSettle();
+      expect(reportedId, 'rev-1');
+
+      await tester.tap(find.byKey(const Key('review_moderation_menu_rev-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Block user'));
+      await tester.pumpAndSettle();
+      expect(blockedAuthor, 'Karim');
+
+      await tester.tap(find.byKey(const Key('restore_hidden_reviews_button')));
+      await tester.pumpAndSettle();
+      expect(restored, isTrue);
     });
   });
 }
