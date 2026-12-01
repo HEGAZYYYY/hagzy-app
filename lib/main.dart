@@ -545,15 +545,17 @@ class _HagzyHomeState extends State<HagzyHome> {
           HagzyWallet.defaultWelcomeBalance;
       final raw = prefs.getString(kStorageKey);
       if (raw != null) {
-        final data = jsonDecode(raw) as Map<String, dynamic>;
-        _venues = (data['venues'] as List<dynamic>)
-            .map((value) => Venue.fromJson(value as Map<String, dynamic>))
-            .toList();
-        _bookings = (data['bookings'] as List<dynamic>)
-            .map((value) => Booking.fromJson(value as Map<String, dynamic>))
-            .where(_bookingHasNotExpired)
-            .toList();
-        _customerBookings = List.of(_bookings);
+        try {
+          final data = jsonDecode(raw) as Map<String, dynamic>;
+          _venues = (data['venues'] as List<dynamic>? ?? const [])
+              .map((value) => Venue.fromJson(value as Map<String, dynamic>))
+              .toList();
+          _bookings = (data['bookings'] as List<dynamic>? ?? const [])
+              .map((value) => Booking.fromJson(value as Map<String, dynamic>))
+              .where(_bookingHasNotExpired)
+              .toList();
+          _customerBookings = List.of(_bookings);
+        } catch (_) {}
       }
       final archivedRaw = prefs.getString(kArchivedVenuesStorageKey);
       if (archivedRaw != null) {
@@ -657,7 +659,7 @@ class _HagzyHomeState extends State<HagzyHome> {
       _prefsLoaded = true;
       if (mounted) {
         setState(() {
-          _loadError = 'Could not load saved app data: $error';
+          _loadError = friendlyError(error, arabic: _language == 'AR');
         });
       }
     }
@@ -5485,11 +5487,37 @@ class _HagzyHomeState extends State<HagzyHome> {
   @override
   Widget build(BuildContext context) {
     if (_loadError != null) {
+      final arabic = _language == 'AR';
       return Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(_loadError!, textAlign: TextAlign.center),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.error_outline_rounded, size: 42, color: kError),
+                  const SizedBox(height: 12),
+                  Text(
+                    localized(arabic, 'Unable to open saved data',
+                        'تعذر تحميل البيانات المحفوظة'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w800, fontSize: 17),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(_loadError!, textAlign: TextAlign.center),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () {
+                      setState(() => _loadError = null);
+                      unawaited(_load());
+                    },
+                    child: Text(localized(arabic, 'Retry', 'إعادة المحاولة')),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       );
