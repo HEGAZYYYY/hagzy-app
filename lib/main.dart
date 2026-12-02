@@ -1748,6 +1748,7 @@ class _HagzyHomeState extends State<HagzyHome> {
   }
 
   Future<void> _loginAdminWithGoogle() async {
+    if (_working) return;
     setState(() {
       _working = true;
       _loginError = null;
@@ -1755,64 +1756,62 @@ class _HagzyHomeState extends State<HagzyHome> {
     try {
       final res = await SocialAuthService.signInWithGoogle();
       if (res != null) {
-        if (res['redirecting'] == true) return;
-        if (res['error'] != null) {
-          throw Exception(res['error']);
-        }
-        final email = (res['email'] as String? ?? '').trim().toLowerCase();
-        final name = res['name'] as String? ?? '';
-        final idToken = res['idToken'] as String? ?? res['token'] as String? ?? '';
-        if (idToken.isEmpty) {
-          throw Exception('Google sign-in was cancelled or returned empty credentials.');
-        }
-        final backendRes = await _api.signInWithSocial(
-          provider: 'google',
-          email: email,
-          name: name,
-          idToken: idToken,
-          isPartner: true,
-        );
-        final token = backendRes['token'] as String? ?? idToken;
-        final customer = backendRes['customer'] is Map
-            ? Map<String, dynamic>.from(backendRes['customer'] as Map)
-            : const <String, dynamic>{};
-        final isOwner = backendRes['isAdmin'] == true || backendRes['role'] == 'owner';
-        final isPartner = !isOwner && (backendRes['isPartner'] == true || backendRes['role'] == 'partner');
-        _savedCustomerId = (customer['id'] ?? _savedCustomerId).toString();
-        _savedCustomerEmail = email;
-        _savedCustomerName = name;
-        _customerToken = token;
-        _customerSignedIn = true;
-        _browsingAsGuest = false;
-        _savedCustomerIsAdmin = isOwner;
-        _savedCustomerIsPartner = isPartner;
-        _savedUserRole = backendRes['role'] as String? ?? (isOwner ? 'owner' : (isPartner ? 'partner' : 'customer'));
-        _savedPartnerStatus = backendRes['partnerStatus'] as String? ?? ((isOwner || isPartner) ? 'approved' : 'none');
+        await _completeAdminGoogleSignInResult(res, alreadyWorking: true);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _loginError = _formatHumanErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
 
-        if (!isOwner && !isPartner) {
-          await _saveCustomerProfile(
-            name: name,
-            email: email,
-            phone: _savedCustomerPhone,
-            isSignedIn: true,
-            token: token,
-          );
-          try {
-            final me = await _api.getMyPartnerRequest(token: token);
-            _savedPartnerStatus = me['partnerStatus'] as String? ?? _savedPartnerStatus;
-            _myPartnerRequest = me['request'] is Map
-                ? Map<String, dynamic>.from(me['request'] as Map)
-                : null;
-          } catch (_) {}
-          if (!mounted) return;
-          setState(() {
-            _partnerShowRequestForm = _savedPartnerStatus != 'pending';
-            _mode = 'adminLogin';
-          });
-          return;
-        }
+  Future<void> _completeAdminGoogleSignInResult(
+    Map<String, dynamic> res, {
+    bool alreadyWorking = false,
+  }) async {
+    if (!alreadyWorking) {
+      if (_working) return;
+      setState(() {
+        _working = true;
+        _loginError = null;
+      });
+    }
+    try {
+      if (res['redirecting'] == true) return;
+      if (res['error'] != null) {
+        throw Exception(res['error']);
+      }
+      final email = (res['email'] as String? ?? '').trim().toLowerCase();
+      final name = res['name'] as String? ?? '';
+      final idToken = res['idToken'] as String? ?? res['token'] as String? ?? '';
+      if (idToken.isEmpty) {
+        throw Exception('Google sign-in was cancelled or returned empty credentials.');
+      }
+      final backendRes = await _api.signInWithSocial(
+        provider: 'google',
+        email: email,
+        name: name,
+        idToken: idToken,
+        isPartner: true,
+      );
+      final token = backendRes['token'] as String? ?? idToken;
+      final customer = backendRes['customer'] is Map
+          ? Map<String, dynamic>.from(backendRes['customer'] as Map)
+          : const <String, dynamic>{};
+      final isOwner = backendRes['isAdmin'] == true || backendRes['role'] == 'owner';
+      final isPartner = !isOwner && (backendRes['isPartner'] == true || backendRes['role'] == 'partner');
+      _savedCustomerId = (customer['id'] ?? _savedCustomerId).toString();
+      _savedCustomerEmail = email;
+      _savedCustomerName = name;
+      _customerToken = token;
+      _customerSignedIn = true;
+      _browsingAsGuest = false;
+      _savedCustomerIsAdmin = isOwner;
+      _savedCustomerIsPartner = isPartner;
+      _savedUserRole = backendRes['role'] as String? ?? (isOwner ? 'owner' : (isPartner ? 'partner' : 'customer'));
+      _savedPartnerStatus = backendRes['partnerStatus'] as String? ?? ((isOwner || isPartner) ? 'approved' : 'none');
 
-        _adminToken = token;
+      if (!isOwner && !isPartner) {
         await _saveCustomerProfile(
           name: name,
           email: email,
@@ -1820,37 +1819,59 @@ class _HagzyHomeState extends State<HagzyHome> {
           isSignedIn: true,
           token: token,
         );
-
-        List<dynamic> venues = [];
-        List<dynamic> bookings = [];
-        if (_api.isConfigured) {
-          try {
-            venues = await _api.venues(adminToken: token);
-          } catch (_) {}
-          try {
-            bookings = await _api.bookings(token);
-          } catch (_) {}
-        }
-
-        final seeded = await _mergeWithSeedVenues(venues);
+        try {
+          final me = await _api.getMyPartnerRequest(token: token);
+          _savedPartnerStatus = me['partnerStatus'] as String? ?? _savedPartnerStatus;
+          _myPartnerRequest = me['request'] is Map
+              ? Map<String, dynamic>.from(me['request'] as Map)
+              : null;
+        } catch (_) {}
         if (!mounted) return;
         setState(() {
-          _mode = 'admin';
-          _tab = 0;
-          _venues = seeded;
-          _bookings = bookings
-              .whereType<Map>()
-              .map((value) => Booking.fromJson(Map<String, dynamic>.from(value)))
-              .toList();
+          _partnerShowRequestForm = _savedPartnerStatus != 'pending';
+          _mode = 'adminLogin';
         });
-        if (!_isSingularPartner) unawaited(_loadAdminPartnerRequests(token));
-        unawaited(_loadAdminNotifications(token));
-        unawaited(_maybeHandlePendingQrScan(token));
+        return;
       }
+
+      _adminToken = token;
+      await _saveCustomerProfile(
+        name: name,
+        email: email,
+        phone: _savedCustomerPhone,
+        isSignedIn: true,
+        token: token,
+      );
+
+      List<dynamic> venues = [];
+      List<dynamic> bookings = [];
+      if (_api.isConfigured) {
+        try {
+          venues = await _api.venues(adminToken: token);
+        } catch (_) {}
+        try {
+          bookings = await _api.bookings(token);
+        } catch (_) {}
+      }
+
+      final seeded = await _mergeWithSeedVenues(venues);
+      if (!mounted) return;
+      setState(() {
+        _mode = 'admin';
+        _tab = 0;
+        _venues = seeded;
+        _bookings = bookings
+            .whereType<Map>()
+            .map((value) => Booking.fromJson(Map<String, dynamic>.from(value)))
+            .toList();
+      });
+      if (!_isSingularPartner) unawaited(_loadAdminPartnerRequests(token));
+      unawaited(_loadAdminNotifications(token));
+      unawaited(_maybeHandlePendingQrScan(token));
     } catch (e) {
       if (mounted) setState(() => _loginError = _formatHumanErrorMessage(e));
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (!alreadyWorking && mounted) setState(() => _working = false);
     }
   }
 
@@ -6954,22 +6975,45 @@ class _HagzyHomeState extends State<HagzyHome> {
                             ),
                           ],
                         ] else if (!_adminShowPhoneAuth && !_adminShowPasswordAuth) ...[
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: kAccentSurface,
-                              foregroundColor: kAccentOnSurface,
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(
-                                      HagzyTokens.radiusMedium)),
+                          if (kIsWeb)
+                            SocialAuthService.buildWebGoogleSignInButton(
+                                  arabic: ar,
+                                  darkMode: kDarkMode.value,
+                                  onResult: _completeAdminGoogleSignInResult,
+                                ) ??
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: kAccentSurface,
+                                    foregroundColor: kAccentOnSurface,
+                                    padding: const EdgeInsets.symmetric(vertical: 14),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(
+                                            HagzyTokens.radiusMedium)),
+                                  ),
+                                  onPressed: _working ? null : _loginAdminWithGoogle,
+                                  icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
+                                  label: Text(
+                                    localized(ar, 'Continue with Google', 'متابعة بحساب Google'),
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                  ),
+                                )
+                          else
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: kAccentSurface,
+                                foregroundColor: kAccentOnSurface,
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(
+                                        HagzyTokens.radiusMedium)),
+                              ),
+                              onPressed: _working ? null : _loginAdminWithGoogle,
+                              icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
+                              label: Text(
+                                localized(ar, 'Continue with Google', 'متابعة بحساب Google'),
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                              ),
                             ),
-                            onPressed: _working ? null : _loginAdminWithGoogle,
-                            icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
-                            label: Text(
-                              localized(ar, 'Continue with Google', 'متابعة بحساب Google'),
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                            ),
-                          ),
                           const SizedBox(height: 12),
                           OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(

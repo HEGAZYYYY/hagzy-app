@@ -378,38 +378,76 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
     }
   }
 
+  bool _googleSignInBusy = false;
+
   Future<void> _signInWithGoogle() async {
     try {
       final res = await SocialAuthService.signInWithGoogle();
       if (res != null) {
-        if (res['redirecting'] == true) {
+        await _completeGoogleSignInResult(res);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _completeGoogleSignInResult(Map<String, dynamic> res) async {
+    if (_googleSignInBusy) return;
+    _googleSignInBusy = true;
+    try {
+      if (res['redirecting'] == true) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(localized(
+                widget.arabic,
+                'Redirecting to Google Sign-In...',
+                'جاري الانتقال لتسجيل الدخول بجوجل...',
+              )),
+              backgroundColor: kSnackBarBg,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
+        return;
+      }
+      if (res['error'] != null) {
+        final err = res['error'].toString();
+        if (!err.contains('popup-closed-by-user') &&
+            !err.contains('canceled') &&
+            !err.contains('cancelled') &&
+            mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(localized(
+                widget.arabic,
+                'Could not sign in with Google right now. Please try again or use your email.',
+                'تعذر تسجيل الدخول بحساب جوجل حالياً. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
+              )),
+              backgroundColor: kError,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+      final token = res['token'] as String?;
+      final name = res['name'] as String? ?? 'Hagzy Member';
+      final email = res['email'] as String? ?? '';
+      final phone = res['phone'] as String? ?? '';
+      final avatar = res['avatar'] as String? ?? '';
+      final providerId = res['providerId'] as String?;
+
+      double? walletBalance;
+      String? sessionToken = token;
+      bool? isAdmin;
+      if (widget.apiConfigured) {
+        if (token == null || token.isEmpty) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(localized(
                   widget.arabic,
-                  'Redirecting to Google Sign-In...',
-                  'جاري الانتقال لتسجيل الدخول بجوجل...',
-                )),
-                backgroundColor: kSnackBarBg,
-                duration: const Duration(seconds: 4),
-              ),
-            );
-          }
-          return;
-        }
-        if (res['error'] != null) {
-          final err = res['error'].toString();
-          if (!err.contains('popup-closed-by-user') &&
-              !err.contains('canceled') &&
-              !err.contains('cancelled') &&
-              mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(localized(
-                  widget.arabic,
-                  'Could not sign in with Google right now. Please try again or use your email.',
-                  'تعذر تسجيل الدخول بحساب جوجل حالياً. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
+                  'Could not verify your Google account token. Please try again or use email sign-in.',
+                  'تعذر التحقق من حساب جوجل. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
                 )),
                 backgroundColor: kError,
                 behavior: SnackBarBehavior.floating,
@@ -418,89 +456,63 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           }
           return;
         }
-        final token = res['token'] as String?;
-        final name = res['name'] as String? ?? 'Hagzy Member';
-        final email = res['email'] as String? ?? '';
-        final phone = res['phone'] as String? ?? '';
-        final avatar = res['avatar'] as String? ?? '';
-        final providerId = res['providerId'] as String?;
-
-        double? walletBalance;
-        String? sessionToken = token;
-        bool? isAdmin;
-        if (widget.apiConfigured) {
-          if (token == null || token.isEmpty) {
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(localized(
-                    widget.arabic,
-                    'Could not verify your Google account token. Please try again or use email sign-in.',
-                    'تعذر التحقق من حساب جوجل. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
-                  )),
-                  backgroundColor: kError,
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            }
-            return;
-          }
-          try {
-            final backendRes = await widget.api.signInWithSocial(
-              provider: 'google',
-              email: email,
-              name: name,
-              avatar: avatar,
-              providerId: providerId,
-              idToken: token,
-            );
-            isAdmin = backendRes['isAdmin'] == true;
-            if (backendRes['customer'] is Map<String, dynamic>) {
-              final cust = backendRes['customer'] as Map<String, dynamic>;
-              walletBalance = (cust['walletBalance'] as num?)?.toDouble();
-            }
-            if (backendRes['token'] is String &&
-                (backendRes['token'] as String).isNotEmpty) {
-              sessionToken = backendRes['token'] as String;
-            }
-          } catch (e) {
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(friendlyError(e, arabic: widget.arabic)),
-                  backgroundColor: kError,
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            }
-            return;
-          }
-        }
-
-        await widget.onSignIn(
-          name: name,
-          email: email,
-          phone: phone,
-          token: sessionToken,
-          walletBalance: walletBalance,
-          isAdmin: isAdmin,
-        );
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(localized(
-                widget.arabic,
-                'Signed in with Google successfully!',
-                'تم تسجيل الدخول بجوجل بنجاح!',
-              )),
-              backgroundColor: kSnackBarBg,
-            ),
+        try {
+          final backendRes = await widget.api.signInWithSocial(
+            provider: 'google',
+            email: email,
+            name: name,
+            avatar: avatar,
+            providerId: providerId,
+            idToken: token,
           );
+          isAdmin = backendRes['isAdmin'] == true;
+          if (backendRes['customer'] is Map<String, dynamic>) {
+            final cust = backendRes['customer'] as Map<String, dynamic>;
+            walletBalance = (cust['walletBalance'] as num?)?.toDouble();
+          }
+          if (backendRes['token'] is String &&
+              (backendRes['token'] as String).isNotEmpty) {
+            sessionToken = backendRes['token'] as String;
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(friendlyError(e, arabic: widget.arabic)),
+                backgroundColor: kError,
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+          return;
         }
-        return;
       }
-    } catch (_) {}
+
+      await widget.onSignIn(
+        name: name,
+        email: email,
+        phone: phone,
+        token: sessionToken,
+        walletBalance: walletBalance,
+        isAdmin: isAdmin,
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(localized(
+              widget.arabic,
+              'Signed in with Google successfully!',
+              'تم تسجيل الدخول بجوجل بنجاح!',
+            )),
+            backgroundColor: kSnackBarBg,
+          ),
+        );
+      }
+    } catch (_) {
+    } finally {
+      _googleSignInBusy = false;
+    }
   }
 
   Future<void> _signInWithApple() async {
@@ -1370,11 +1382,23 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
             onTap: _signInWithGoogle,
           ),
         ] else ...[
-          _SocialSignInButton(
-            provider: 'google',
-            arabic: arabic,
-            onTap: _signInWithGoogle,
-          ),
+          if (kIsWeb)
+            SocialAuthService.buildWebGoogleSignInButton(
+                  arabic: arabic,
+                  darkMode: kDarkMode.value,
+                  onResult: _completeGoogleSignInResult,
+                ) ??
+                _SocialSignInButton(
+                  provider: 'google',
+                  arabic: arabic,
+                  onTap: _signInWithGoogle,
+                )
+          else
+            _SocialSignInButton(
+              provider: 'google',
+              arabic: arabic,
+              onTap: _signInWithGoogle,
+            ),
           if (kIsWeb &&
               (defaultTargetPlatform == TargetPlatform.iOS ||
                   defaultTargetPlatform == TargetPlatform.macOS)) ...[

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -112,3 +113,10 @@ void webSignOut() {
     supabaseClientOrNull?.auth.signOut();
   } catch (_) {}
 }
+
+Widget? buildWebGoogleButton({
+  required bool arabic,
+  required bool darkMode,
+  required ValueChanged<Map<String, dynamic>> onResult,
+}) =>
+    null;
