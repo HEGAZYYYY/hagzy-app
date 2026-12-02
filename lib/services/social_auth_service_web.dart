@@ -112,26 +112,45 @@ class _WebGoogleSignInButtonState extends State<_WebGoogleSignInButton> {
       builder: (context, constraints) {
         final rawWidth = constraints.maxWidth.isFinite && constraints.maxWidth > 0
             ? constraints.maxWidth
-            : 320.0;
+            : 360.0;
         final buttonWidth = rawWidth.clamp(220.0, 400.0).floorToDouble();
-        return SizedBox(
-          height: 44,
-          child: Center(
-            child: platform.renderButton(
-              configuration: GSIButtonConfiguration(
-                type: GSIButtonType.standard,
-                theme: widget.darkMode
-                    ? GSIButtonTheme.filledBlack
-                    : GSIButtonTheme.outline,
-                size: GSIButtonSize.large,
-                text: GSIButtonText.continueWith,
-                shape: GSIButtonShape.rectangular,
-                logoAlignment: GSIButtonLogoAlignment.center,
-                minimumWidth: buttonWidth,
-                locale: widget.arabic ? 'ar' : 'en',
+        final gsiButton = platform.renderButton(
+          configuration: GSIButtonConfiguration(
+            type: GSIButtonType.standard,
+            theme: widget.darkMode
+                ? GSIButtonTheme.filledBlack
+                : GSIButtonTheme.outline,
+            size: GSIButtonSize.large,
+            text: GSIButtonText.continueWith,
+            shape: GSIButtonShape.pill,
+            logoAlignment: GSIButtonLogoAlignment.center,
+            minimumWidth: buttonWidth,
+            locale: widget.arabic ? 'ar' : 'en',
+          ),
+        );
+
+        if (widget.darkMode) {
+          return Container(
+            height: 48,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: const Color(0xFF202124),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: const Color(0xFF38342F),
+                width: 1,
               ),
             ),
-          ),
+            clipBehavior: Clip.antiAlias,
+            alignment: Alignment.center,
+            child: gsiButton,
+          );
+        }
+
+        return SizedBox(
+          height: 44,
+          width: double.infinity,
+          child: Center(child: gsiButton),
         );
       },
     );
