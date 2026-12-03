@@ -514,6 +514,86 @@ class _HagzyHomeState extends State<HagzyHome> {
     }
   }
 
+  static const int _maxWebLocalStorageChars = 1500000;
+
+  Future<bool> _safeSetString(
+    SharedPreferences prefs,
+    String key,
+    String value,
+  ) async {
+    try {
+      return await prefs.setString(key, value);
+    } catch (_) {
+      // On mobile web (especially iOS Safari), localStorage has a ~5 MB quota.
+      // Evict the heavy catalog cache and retry once for smaller critical keys.
+      if (key != kStorageKey) {
+        try {
+          await prefs.remove(kStorageKey);
+          return await prefs.setString(key, value);
+        } catch (_) {}
+      }
+      return false;
+    }
+  }
+
+  Future<bool> _safeSetStringList(
+    SharedPreferences prefs,
+    String key,
+    List<String> value,
+  ) async {
+    try {
+      return await prefs.setStringList(key, value);
+    } catch (_) {
+      try {
+        await prefs.remove(kStorageKey);
+        return await prefs.setStringList(key, value);
+      } catch (_) {}
+      return false;
+    }
+  }
+
+  /// Saves the offline catalog/bookings cache without ever crashing startup or
+  /// actions when browser `localStorage` hits `QuotaExceededError`.
+  Future<bool> _saveLocalCatalogCache(
+    SharedPreferences prefs, {
+    required List<Venue> venues,
+    required List<Booking> bookings,
+  }) async {
+    final encodedBookings =
+        bookings.map((booking) => booking.toJson()).toList();
+    final fullPayload = jsonEncode({
+      'venues': venues.map((venue) => venue.toCacheJson()).toList(),
+      'bookings': encodedBookings,
+    });
+
+    if (!kIsWeb || fullPayload.length <= _maxWebLocalStorageChars) {
+      try {
+        final saved = await prefs.setString(kStorageKey, fullPayload);
+        if (saved) return true;
+      } catch (_) {
+        // Fall through to lightweight bookings-only fallback.
+      }
+    }
+
+    // Fallback: keep bookings cached even if the full venue catalog exceeds
+    // browser localStorage quota (venues are always re-fetched from the API).
+    try {
+      final bookingsOnly = jsonEncode({
+        'venues': const <Map<String, dynamic>>[],
+        'bookings': encodedBookings,
+      });
+      if (!kIsWeb || bookingsOnly.length <= _maxWebLocalStorageChars) {
+        final saved = await prefs.setString(kStorageKey, bookingsOnly);
+        if (saved) return true;
+      }
+    } catch (_) {}
+
+    try {
+      await prefs.remove(kStorageKey);
+    } catch (_) {}
+    return false;
+  }
+
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -571,7 +651,8 @@ class _HagzyHomeState extends State<HagzyHome> {
         _deletedVenueIds = deletedList.toSet();
       }
       _deletedVenueIds.add('nader-el-khawaga-kafr-el-sheikh');
-      await prefs.setStringList(
+      await _safeSetStringList(
+        prefs,
         kDeletedVenueIdsStorageKey,
         _deletedVenueIds.toList(),
       );
@@ -609,12 +690,10 @@ class _HagzyHomeState extends State<HagzyHome> {
           .where((b) => b.venueId != 'nader-el-khawaga-kafr-el-sheikh')
           .toList();
       if (mounted) setState(() {});
-      await prefs.setString(
-        kStorageKey,
-        jsonEncode({
-          'venues': _venues.map((venue) => venue.toJson()).toList(),
-          'bookings': _bookings.map((booking) => booking.toJson()).toList(),
-        }),
+      await _saveLocalCatalogCache(
+        prefs,
+        venues: _venues,
+        bookings: _bookings,
       );
       if (!isTest) {
         _expiredBookingTimer = Timer.periodic(
@@ -626,12 +705,14 @@ class _HagzyHomeState extends State<HagzyHome> {
           (_) => _pollPendingBookingsLiveSync(),
         );
       }
-      if (raw != null &&
-          (jsonDecode(raw) as Map<String, dynamic>)['bookings'] is List &&
-          ((jsonDecode(raw) as Map<String, dynamic>)['bookings'] as List)
-                  .length !=
-              _bookings.length) {
-        await _persistExpiredBookingRemoval(prefs);
+      if (raw != null) {
+        try {
+          final decodedRaw = jsonDecode(raw) as Map<String, dynamic>;
+          if (decodedRaw['bookings'] is List &&
+              (decodedRaw['bookings'] as List).length != _bookings.length) {
+            await _persistExpiredBookingRemoval(prefs);
+          }
+        } catch (_) {}
       }
       if (_customerSignedIn && _isSingularPartner && !_partnerSwitchedToCustomerApp) {
         _adminToken = _customerToken;
@@ -697,17 +778,11 @@ class _HagzyHomeState extends State<HagzyHome> {
           booking.holdExpiresAt!.isAfter(DateTime.now()));
 
   Future<void> _persistExpiredBookingRemoval(SharedPreferences prefs) async {
-    final saved = await prefs.setString(
-      kStorageKey,
-      jsonEncode({
-        'venues': _venues.map((venue) => venue.toJson()).toList(),
-        'bookings':
-            _customerBookings.map((booking) => booking.toJson()).toList(),
-      }),
+    await _saveLocalCatalogCache(
+      prefs,
+      venues: _venues,
+      bookings: _customerBookings,
     );
-    if (!saved) {
-      throw StateError('Could not remove expired bookings from this device.');
-    }
   }
 
   Future<void> _purgeExpiredBookings() async {
@@ -719,24 +794,17 @@ class _HagzyHomeState extends State<HagzyHome> {
     }
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = await prefs.setString(
-        kStorageKey,
-        jsonEncode({
-          'venues': _venues.map((venue) => venue.toJson()).toList(),
-          'bookings': customer.map((booking) => booking.toJson()).toList(),
-        }),
+      await _saveLocalCatalogCache(
+        prefs,
+        venues: _venues,
+        bookings: customer,
       );
-      if (!saved) {
-        throw StateError('Could not remove expired bookings from this device.');
-      }
-      if (mounted) {
-        setState(() {
-          _bookings = active;
-          _customerBookings = customer;
-        });
-      }
-    } catch (error) {
-      _message('Could not remove expired bookings: ${friendlyError(error, arabic: _language == 'AR')}', error: true);
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _bookings = active;
+        _customerBookings = customer;
+      });
     }
   }
 
@@ -1885,21 +1953,19 @@ class _HagzyHomeState extends State<HagzyHome> {
   }
 
   Future<void> _commit(List<Venue> venues, List<Booking> bookings) async {
-    final prefs = await SharedPreferences.getInstance();
     final activeBookings = bookings.where(_bookingHasNotExpired).toList();
     final persistedBookings =
         (_mode == 'admin' ? _customerBookings : activeBookings)
             .where(_bookingHasNotExpired)
             .toList();
-    final saved = await prefs.setString(
-      kStorageKey,
-      jsonEncode({
-        'venues': venues.map((venue) => venue.toJson()).toList(),
-        'bookings':
-            persistedBookings.map((booking) => booking.toJson()).toList(),
-      }),
-    );
-    if (!saved) throw StateError('The device did not save the changes.');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await _saveLocalCatalogCache(
+        prefs,
+        venues: venues,
+        bookings: persistedBookings,
+      );
+    } catch (_) {}
     if (mounted) {
       setState(() {
         _venues = venues;
@@ -1991,9 +2057,10 @@ class _HagzyHomeState extends State<HagzyHome> {
           ..._archivedVenues.where((v) => v.id != venue.id),
           venue,
         ];
-        await prefs.setString(
+        await _safeSetString(
+          prefs,
           kArchivedVenuesStorageKey,
-          jsonEncode(_archivedVenues.map((v) => v.toJson()).toList()),
+          jsonEncode(_archivedVenues.map((v) => v.toCacheJson()).toList()),
         );
         final nextVenues = _venues.where((value) => value.id != venue.id).toList();
         await _commit(nextVenues, _bookings);
@@ -2004,11 +2071,13 @@ class _HagzyHomeState extends State<HagzyHome> {
         // Permanent Delete
         _archivedVenues = _archivedVenues.where((v) => v.id != venue.id).toList();
         _deletedVenueIds.add(venue.id);
-        await prefs.setString(
+        await _safeSetString(
+          prefs,
           kArchivedVenuesStorageKey,
-          jsonEncode(_archivedVenues.map((v) => v.toJson()).toList()),
+          jsonEncode(_archivedVenues.map((v) => v.toCacheJson()).toList()),
         );
-        await prefs.setStringList(
+        await _safeSetStringList(
+          prefs,
           kDeletedVenueIdsStorageKey,
           _deletedVenueIds.toList(),
         );
@@ -2035,11 +2104,13 @@ class _HagzyHomeState extends State<HagzyHome> {
       final isAr = _language == 'AR';
       _archivedVenues = _archivedVenues.where((v) => v.id != venue.id).toList();
       _deletedVenueIds.remove(venue.id);
-      await prefs.setString(
+      await _safeSetString(
+        prefs,
         kArchivedVenuesStorageKey,
-        jsonEncode(_archivedVenues.map((v) => v.toJson()).toList()),
+        jsonEncode(_archivedVenues.map((v) => v.toCacheJson()).toList()),
       );
-      await prefs.setStringList(
+      await _safeSetStringList(
+        prefs,
         kDeletedVenueIdsStorageKey,
         _deletedVenueIds.toList(),
       );
@@ -4529,7 +4600,8 @@ class _HagzyHomeState extends State<HagzyHome> {
     });
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
+      await _safeSetString(
+        prefs,
         kCustomerProfileStorageKey,
         jsonEncode({
           'id': _savedCustomerId,
@@ -5291,8 +5363,10 @@ class _HagzyHomeState extends State<HagzyHome> {
   }
 
   Future<void> _handleWalletUpdated(double newBalance) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(HagzyWallet.keyWallet, newBalance);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(HagzyWallet.keyWallet, newBalance);
+    } catch (_) {}
     if (mounted) setState(() => _walletBalance = newBalance);
     await _syncAccountData();
   }
@@ -5381,14 +5455,14 @@ class _HagzyHomeState extends State<HagzyHome> {
         _isOffline = false;
         _apiError = null;
       });
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        kStorageKey,
-        jsonEncode({
-          'venues': _venues.map((venue) => venue.toJson()).toList(),
-          'bookings': _bookings.map((booking) => booking.toJson()).toList(),
-        }),
-      );
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await _saveLocalCatalogCache(
+          prefs,
+          venues: _venues,
+          bookings: _bookings,
+        );
+      } catch (_) {}
       if (_customerSignedIn ||
           _savedCustomerPhone.isNotEmpty ||
           _savedCustomerEmail.isNotEmpty) {

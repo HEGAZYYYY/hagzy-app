@@ -418,6 +418,30 @@ class VenueItem {
         if (customDurations != null && customDurations!.isNotEmpty) 'custom_durations': customDurations,
       };
 
+  /// Lightweight JSON for local cache storage (strips inline base64 images).
+  Map<String, dynamic> toCacheJson() {
+    final safeImageUrl = (imageUrl != null &&
+            imageUrl!.isNotEmpty &&
+            !imageUrl!.trimLeft().startsWith('data:image'))
+        ? imageUrl
+        : null;
+    return {
+      'id': id,
+      'name': name,
+      'kind': kind,
+      'hourlyRate': hourlyRate,
+      'multiRate': multiRate,
+      if (description.isNotEmpty) 'description': description,
+      if (safeImageUrl != null) 'imageUrl': safeImageUrl,
+      if (pricingMode != null) 'pricing_mode': pricingMode,
+      if (pricingTiers != null) 'pricing_tiers': pricingTiers,
+      if (minCapacity != null) 'min_capacity': minCapacity,
+      if (maxCapacity != null) 'max_capacity': maxCapacity,
+      if (customDurations != null && customDurations!.isNotEmpty)
+        'custom_durations': customDurations,
+    };
+  }
+
   factory VenueItem.fromJson(Map<String, dynamic> json) {
     final rawRate = json['hourlyRate'] ?? json['pricePerHour'] ?? json['price'];
     final rate = (rawRate is num)
@@ -1021,6 +1045,52 @@ class Venue {
         'items': items.map((item) => item.toJson()).toList(),
         'services': services.map((service) => service.toJson()).toList(),
       };
+
+  static bool _isInlineDataImage(String? value) =>
+      value != null && value.trimLeft().startsWith('data:image');
+
+  /// Lightweight JSON for local device/browser cache storage.
+  /// Strips inline `data:image/...` base64 blobs and avoids duplicating
+  /// gallery URLs so mobile web `localStorage` stays within its ~5 MB quota.
+  Map<String, dynamic> toCacheJson() {
+    final safeImageUrl = (imageUrl != null &&
+            imageUrl!.isNotEmpty &&
+            !_isInlineDataImage(imageUrl))
+        ? imageUrl
+        : null;
+    final safeGallery = galleryUrls
+        .where((url) => url.isNotEmpty && !_isInlineDataImage(url))
+        .toList();
+    return {
+      'id': id,
+      'name': name,
+      'location': location,
+      'type': type.name,
+      if (ownerId.isNotEmpty) 'ownerId': ownerId,
+      if (ownerEmail.isNotEmpty) 'ownerEmail': ownerEmail,
+      'ownerPhone': ownerPhone,
+      'depositPercent': depositPercent,
+      if (safeImageUrl != null) 'imageUrl': safeImageUrl,
+      if (safeGallery.isNotEmpty) 'galleryUrls': safeGallery,
+      if (description.isNotEmpty) 'description': description,
+      if (googleMapsUrl.isNotEmpty) 'googleMapsUrl': googleMapsUrl,
+      if (instaPayAddress.isNotEmpty) 'instaPayAddress': instaPayAddress,
+      if (vodafoneCashNumber.isNotEmpty)
+        'vodafoneCashNumber': vodafoneCashNumber,
+      'openHour': openHour,
+      'closeHour': closeHour,
+      'rating': rating,
+      if (latitude != null) 'latitude': latitude,
+      if (longitude != null) 'longitude': longitude,
+      if (subCategories.isNotEmpty) 'subCategories': subCategories,
+      if (staffMembers.isNotEmpty) 'staffMembers': staffMembers,
+      if (amenities.isNotEmpty) 'amenities': amenities,
+      if (reviews.isNotEmpty)
+        'reviews': reviews.map((r) => r.toJson()).toList(),
+      'items': items.map((item) => item.toCacheJson()).toList(),
+      'services': services.map((service) => service.toJson()).toList(),
+    };
+  }
 
   factory Venue.fromJson(Map<String, dynamic> json) {
     VenueType resolveType(dynamic raw) {
