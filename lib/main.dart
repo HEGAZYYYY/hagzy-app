@@ -220,9 +220,26 @@ class _HagzyHomeState extends State<HagzyHome> {
       .toLowerCase()
       .contains('test');
 
-  List<Venue> _venues = (!_isTestRuntime || kSeedNaderSalon)
-      ? defaultPrototypeVenues()
-      : [];
+  static const Set<String> _retiredDemoVenueIds = {
+    'hagzy-demo-5egp',
+    'nader-el-khawaga-kafr-el-sheikh',
+    'kafr-sports-arena',
+    'kafr-bunker-lounge',
+    'kafr-larose-spa',
+    'smash-padel-tagamoa',
+    'zayed-padel-park',
+    'the-gentleman-barber-zayed',
+    'station-study-hub-dokki',
+    'soundwave-podcast-studio',
+    'hive-coworking-tagamoa',
+    'champions-turf-cairo',
+    'bunker-lounge-maadi',
+    'respawn-gaming-hub',
+    'letoile-beauty-cairo',
+    'enigma-escape-cairo',
+  };
+
+  List<Venue> _venues = [];
   List<Venue> _archivedVenues = [];
   Set<String> _deletedVenueIds = {};
   List<Booking> _bookings = [];
@@ -486,6 +503,9 @@ class _HagzyHomeState extends State<HagzyHome> {
             v.id != 'nader-el-khawaga-kafr-el-sheikh' &&
             !v.name.toLowerCase().contains('nader el khawaga') &&
             !v.name.contains('نادر الخواجة') &&
+            (_isReviewerSession ||
+                _isTestRuntime ||
+                !_retiredDemoVenueIds.contains(v.id)) &&
             !trashedOrDeletedIds.contains(v.id))
         .toList();
   }
@@ -691,7 +711,7 @@ class _HagzyHomeState extends State<HagzyHome> {
           _apiError = friendlyError(error, arabic: _language == 'AR');
         }
       }
-      if (!loadedFromRemote) {
+      if (!loadedFromRemote && _isReviewerSession) {
         _venues = await _loadSeedVenues(_venues);
       }
       _venues = _venues
@@ -699,6 +719,9 @@ class _HagzyHomeState extends State<HagzyHome> {
               v.id != 'nader-el-khawaga-kafr-el-sheikh' &&
               !v.name.toLowerCase().contains('nader el khawaga') &&
               !v.name.contains('نادر الخواجة') &&
+              (_isReviewerSession ||
+                  isTest ||
+                  !_retiredDemoVenueIds.contains(v.id)) &&
               !_deletedVenueIds.contains(v.id))
           .toList();
       _customerBookings = _customerBookings
