@@ -35,6 +35,9 @@ jobs:
     name: Build, Sign & Upload iOS IPA to App Store Connect
     runs-on: macos-latest
     timeout-minutes: 45
+    env:
+      # Opt geolocator_apple (SwiftPM) out of requestAlwaysAuthorization to prevent ITMS-90683
+      BYPASS_PERMISSION_LOCATION_ALWAYS: '1'
 
     steps:
       - name: Checkout repository
