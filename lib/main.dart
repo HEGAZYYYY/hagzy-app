@@ -186,6 +186,9 @@ class HagzyHome extends StatefulWidget {
     this.initialScanSig,
   });
 
+  @visibleForTesting
+  static bool debugEnforceRetiredDemoFilter = false;
+
   final bool adminMode;
   final String? initialMode;
   final String? initialVenueId;
@@ -417,6 +420,14 @@ class _HagzyHomeState extends State<HagzyHome> {
         _isOffline = false;
         _apiError = null;
       });
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await _saveLocalCatalogCache(
+          prefs,
+          venues: seeded,
+          bookings: _bookings,
+        );
+      } catch (_) {}
     } catch (e) {
       if (mounted && isNetworkError(e)) {
         setState(() => _isOffline = true);
@@ -487,27 +498,48 @@ class _HagzyHomeState extends State<HagzyHome> {
     }
   }
 
-  Future<List<Venue>> _mergeWithSeedVenues(List<dynamic> rawVenues) async {
-    final trashedOrDeletedIds = {
-      ..._archivedVenues.map((v) => v.id),
-      ..._deletedVenueIds,
-    };
-    // The live backend catalog is the single source of truth across web and
-    // mobile. Never re-inject local demo seed venues on top of a live API
-    // response, otherwise venues deleted on the backend reappear on devices
-    // without local SharedPreferences delete history.
-    return rawVenues
-        .whereType<Map>()
-        .map((v) => Venue.fromJson(Map<String, dynamic>.from(v)))
+  bool get _allowRetiredDemoVenues =>
+      _isReviewerSession ||
+      (_isTestRuntime && !HagzyHome.debugEnforceRetiredDemoFilter);
+
+  bool _isNaderOrRetiredDemo(Venue v) =>
+      v.id == 'nader-el-khawaga-kafr-el-sheikh' ||
+      v.name.toLowerCase().contains('nader el khawaga') ||
+      v.name.contains('نادر الخواجة') ||
+      _retiredDemoVenueIds.contains(v.id);
+
+  List<Venue> _filterArchivedVenues(List<Venue> list) => list
+      .where((v) =>
+          v.id != 'nader-el-khawaga-kafr-el-sheikh' &&
+          !v.name.toLowerCase().contains('nader el khawaga') &&
+          !v.name.contains('نادر الخواجة') &&
+          (_allowRetiredDemoVenues || !_retiredDemoVenueIds.contains(v.id)) &&
+          !_deletedVenueIds.contains(v.id))
+      .toList();
+
+  List<Venue> _filterActiveVenues(List<Venue> list) {
+    final archivedIds = _archivedVenues.map((v) => v.id).toSet();
+    return list
         .where((v) =>
             v.id != 'nader-el-khawaga-kafr-el-sheikh' &&
             !v.name.toLowerCase().contains('nader el khawaga') &&
             !v.name.contains('نادر الخواجة') &&
-            (_isReviewerSession ||
-                _isTestRuntime ||
-                !_retiredDemoVenueIds.contains(v.id)) &&
-            !trashedOrDeletedIds.contains(v.id))
+            (_allowRetiredDemoVenues || !_retiredDemoVenueIds.contains(v.id)) &&
+            !_deletedVenueIds.contains(v.id) &&
+            !archivedIds.contains(v.id))
         .toList();
+  }
+
+  Future<List<Venue>> _mergeWithSeedVenues(List<dynamic> rawVenues) async {
+    // The live backend catalog is the single source of truth across web and
+    // mobile. Never re-inject local demo seed venues on top of a live API
+    // response, otherwise venues deleted on the backend reappear on devices
+    // without local SharedPreferences delete history.
+    final parsed = rawVenues
+        .whereType<Map>()
+        .map((v) => Venue.fromJson(Map<String, dynamic>.from(v)))
+        .toList();
+    return _filterActiveVenues(parsed);
   }
 
   Future<List<Venue>> _loadSeedVenues(List<Venue> venues) async {
@@ -690,12 +722,19 @@ class _HagzyHomeState extends State<HagzyHome> {
         kDeletedVenueIdsStorageKey,
         _deletedVenueIds.toList(),
       );
+      final cleanedArchived = _filterArchivedVenues(_archivedVenues);
+      if (cleanedArchived.length != _archivedVenues.length) {
+        _archivedVenues = cleanedArchived;
+        await _safeSetString(
+          prefs,
+          kArchivedVenuesStorageKey,
+          jsonEncode(_archivedVenues.map((v) => v.toCacheJson()).toList()),
+        );
+      }
+      _venues = _filterActiveVenues(_venues);
       _prefsLoaded = true;
       if (mounted) setState(() {});
-      final isTest = WidgetsBinding.instance.runtimeType
-          .toString()
-          .toLowerCase()
-          .contains('test');
+      final isTest = _isTestRuntime;
       var loadedFromRemote = false;
       if (_api.isConfigured && !isTest) {
         try {
@@ -714,16 +753,8 @@ class _HagzyHomeState extends State<HagzyHome> {
       if (!loadedFromRemote && _isReviewerSession) {
         _venues = await _loadSeedVenues(_venues);
       }
-      _venues = _venues
-          .where((v) =>
-              v.id != 'nader-el-khawaga-kafr-el-sheikh' &&
-              !v.name.toLowerCase().contains('nader el khawaga') &&
-              !v.name.contains('نادر الخواجة') &&
-              (_isReviewerSession ||
-                  isTest ||
-                  !_retiredDemoVenueIds.contains(v.id)) &&
-              !_deletedVenueIds.contains(v.id))
-          .toList();
+      _archivedVenues = _filterArchivedVenues(_archivedVenues);
+      _venues = _filterActiveVenues(_venues);
       _customerBookings = _customerBookings
           .where((b) => b.venueId != 'nader-el-khawaga-kafr-el-sheikh')
           .toList();
@@ -912,17 +943,33 @@ class _HagzyHomeState extends State<HagzyHome> {
 
   Future<void> _syncAllVenuesToCloud() async {
     final arabic = _language == 'AR';
+    final token = _adminToken ?? _customerToken;
     try {
-      if (_api.isConfigured && _adminToken != null) {
-        for (final v in _venues) {
+      if (_api.isConfigured && token != null && token.isNotEmpty) {
+        final archivedIds = _archivedVenues.map((v) => v.id).toSet();
+        final eligibleVenues = _venues
+            .where((v) =>
+                !_isNaderOrRetiredDemo(v) &&
+                !_deletedVenueIds.contains(v.id) &&
+                !archivedIds.contains(v.id))
+            .toList();
+        for (final v in eligibleVenues) {
           try {
-            await _api.saveVenue(_adminToken!, v.toJson());
+            await _api.saveVenue(token, v.toJson());
           } catch (_) {}
         }
-        await _api.syncVenuesToCloud(_adminToken!);
-        final remote = await _api.venues(adminToken: _adminToken!);
+        await _api.syncVenuesToCloud(token);
+        final remote = await _api.venues(adminToken: token);
+        final seeded = await _mergeWithSeedVenues(remote);
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await _saveLocalCatalogCache(
+            prefs,
+            venues: seeded,
+            bookings: _bookings,
+          );
+        } catch (_) {}
         if (mounted) {
-          final seeded = await _mergeWithSeedVenues(remote);
           setState(() {
             _venues = seeded;
           });
@@ -1062,13 +1109,11 @@ class _HagzyHomeState extends State<HagzyHome> {
     try {
       await _api.approvePartnerRequest(adminToken: token, requestId: requestId);
       final venues = await _api.venues(adminToken: token);
+      final filtered = await _mergeWithSeedVenues(venues);
       final reqs = await _api.getAdminPartnerRequests(adminToken: token);
       if (!mounted) return;
       setState(() {
-        _venues = venues
-            .whereType<Map>()
-            .map((v) => Venue.fromJson(Map<String, dynamic>.from(v)))
-            .toList();
+        _venues = filtered;
         _partnerRequests = reqs;
       });
       _snack('Partner request approved and venue dashboard created.');
@@ -1953,16 +1998,24 @@ class _HagzyHomeState extends State<HagzyHome> {
     }
   }
 
-  Future<void> _saveAdminVenue(Venue venue) async {
+  Future<void> _saveAdminVenue(Venue venue, {bool restore = false}) async {
     if (!_api.isConfigured || _mode == 'adminPreview' || _isReviewerSession) {
       return;
     }
-    final token = _adminToken;
-    if (token == null) return;
-    await _api.saveVenue(token, venue.toJson());
+    if (!_allowRetiredDemoVenues && _isNaderOrRetiredDemo(venue)) {
+      return;
+    }
+    final token = _adminToken ?? _customerToken;
+    if (token == null || token.isEmpty) return;
+    final payload = venue.toJson();
+    if (restore) {
+      payload['restore'] = true;
+    }
+    await _api.saveVenue(token, payload);
   }
 
   Future<void> _commit(List<Venue> venues, List<Booking> bookings) async {
+    final filteredVenues = _filterActiveVenues(venues);
     final activeBookings = bookings.where(_bookingHasNotExpired).toList();
     final persistedBookings =
         (_mode == 'admin' ? _customerBookings : activeBookings)
@@ -1972,13 +2025,13 @@ class _HagzyHomeState extends State<HagzyHome> {
       final prefs = await SharedPreferences.getInstance();
       await _saveLocalCatalogCache(
         prefs,
-        venues: venues,
+        venues: filteredVenues,
         bookings: persistedBookings,
       );
     } catch (_) {}
     if (mounted) {
       setState(() {
-        _venues = venues;
+        _venues = filteredVenues;
         _bookings = activeBookings;
         if (_mode != 'admin') _customerBookings = List.of(activeBookings);
       });
@@ -2060,7 +2113,33 @@ class _HagzyHomeState extends State<HagzyHome> {
     await _runSave(() async {
       final prefs = await SharedPreferences.getInstance();
       final isAr = _language == 'AR';
-      if (!permanent) {
+      final isRetiredDemo = _isNaderOrRetiredDemo(venue);
+      final shouldCallApi =
+          _api.isConfigured && !_isReviewerSession && !_isTestRuntime;
+      if (shouldCallApi) {
+        final token = _adminToken ?? _customerToken;
+        if (token == null || token.isEmpty) {
+          _message(
+            isAr
+                ? 'يرجى تسجيل الدخول بصلاحية الشريك لحذف المكان.'
+                : 'Please sign in as a partner or admin to delete this venue.',
+            error: true,
+          );
+          return;
+        }
+        try {
+          await _api.deleteVenue(token, venue.id);
+        } on HagzyApiException catch (e) {
+          if (e.statusCode != 404) {
+            _message(friendlyError(e, arabic: isAr), error: true);
+            return;
+          }
+        } catch (e) {
+          _message(friendlyError(e, arabic: isAr), error: true);
+          return;
+        }
+      }
+      if (!permanent && !isRetiredDemo) {
         // Soft delete / Move to Trash (syncs soft-delete to Supabase so Web & Mobile stay identical)
         _archivedVenues = [
           ..._archivedVenues.where((v) => v.id != venue.id),
@@ -2071,18 +2150,13 @@ class _HagzyHomeState extends State<HagzyHome> {
           kArchivedVenuesStorageKey,
           jsonEncode(_archivedVenues.map((v) => v.toCacheJson()).toList()),
         );
-        if (_api.isConfigured && !_isReviewerSession && _adminToken != null) {
-          try {
-            await _api.deleteVenue(_adminToken!, venue.id);
-          } catch (_) {}
-        }
         final nextVenues = _venues.where((value) => value.id != venue.id).toList();
         await _commit(nextVenues, _bookings);
         _message(isAr
             ? 'تم نقل المكان إلى سلة المهملات. يمكنك استعادته في أي وقت.'
             : 'Venue moved to Trash. You can restore it anytime.');
       } else {
-        // Permanent Delete
+        // Permanent Delete (also applied automatically for retired demo venues)
         _archivedVenues = _archivedVenues.where((v) => v.id != venue.id).toList();
         _deletedVenueIds.add(venue.id);
         await _safeSetString(
@@ -2095,11 +2169,6 @@ class _HagzyHomeState extends State<HagzyHome> {
           kDeletedVenueIdsStorageKey,
           _deletedVenueIds.toList(),
         );
-        if (_api.isConfigured && !_isReviewerSession && _adminToken != null) {
-          try {
-            await _api.deleteVenue(_adminToken!, venue.id);
-          } catch (_) {}
-        }
         final nextVenues = _venues.where((value) => value.id != venue.id).toList();
         await _commit(
           nextVenues,
@@ -2116,6 +2185,45 @@ class _HagzyHomeState extends State<HagzyHome> {
     await _runSave(() async {
       final prefs = await SharedPreferences.getInstance();
       final isAr = _language == 'AR';
+      if (!_allowRetiredDemoVenues && _isNaderOrRetiredDemo(venue)) {
+        _archivedVenues = _archivedVenues.where((v) => v.id != venue.id).toList();
+        _deletedVenueIds.add(venue.id);
+        await _safeSetString(
+          prefs,
+          kArchivedVenuesStorageKey,
+          jsonEncode(_archivedVenues.map((v) => v.toCacheJson()).toList()),
+        );
+        await _safeSetStringList(
+          prefs,
+          kDeletedVenueIdsStorageKey,
+          _deletedVenueIds.toList(),
+        );
+        _message(
+          isAr
+              ? 'الأماكن التجريبية القديمة تمت إزالتها ولا يمكن استعادتها.'
+              : 'Retired demo venues cannot be restored.',
+          error: true,
+        );
+        return;
+      }
+      if (_api.isConfigured && !_isReviewerSession && !_isTestRuntime) {
+        final token = _adminToken ?? _customerToken;
+        if (token == null || token.isEmpty) {
+          _message(
+            isAr
+                ? 'يرجى تسجيل الدخول بصلاحية الشريك لاستعادة المكان.'
+                : 'Please sign in as a partner or admin to restore this venue.',
+            error: true,
+          );
+          return;
+        }
+        try {
+          await _saveAdminVenue(venue, restore: true);
+        } catch (e) {
+          _message(friendlyError(e, arabic: isAr), error: true);
+          return;
+        }
+      }
       _archivedVenues = _archivedVenues.where((v) => v.id != venue.id).toList();
       _deletedVenueIds.remove(venue.id);
       await _safeSetString(
@@ -2128,9 +2236,6 @@ class _HagzyHomeState extends State<HagzyHome> {
         kDeletedVenueIdsStorageKey,
         _deletedVenueIds.toList(),
       );
-      if (_api.isConfigured && !_isReviewerSession && _adminToken != null) {
-        await _saveAdminVenue(venue);
-      }
       final nextVenues = [..._venues.where((v) => v.id != venue.id), venue];
       await _commit(nextVenues, _bookings);
       _message(isAr

@@ -2829,11 +2829,36 @@ app.get('/api/admin/venues', authenticateAdmin, (req, res) => {
   return res.json({ success: true, venues: partnerVenues });
 });
 
+const RETIRED_DEMO_VENUE_IDS = new Set([
+  'hagzy-demo-5egp',
+  'nader-el-khawaga-kafr-el-sheikh',
+  'kafr-sports-arena',
+  'kafr-bunker-lounge',
+  'kafr-larose-spa',
+  'smash-padel-tagamoa',
+  'zayed-padel-park',
+  'the-gentleman-barber-zayed',
+  'station-study-hub-dokki',
+  'soundwave-podcast-studio',
+  'hive-coworking-tagamoa',
+  'champions-turf-cairo',
+  'bunker-lounge-maadi',
+  'respawn-gaming-hub',
+  'letoile-beauty-cairo',
+  'enigma-escape-cairo',
+]);
+
 // Add / Update Venue (Scoped and validated)
 app.put('/api/admin/venues/:id', authenticateAdmin, async (req, res) => {
   const venueId = req.params.id;
+  if (RETIRED_DEMO_VENUE_IDS.has(venueId)) {
+    return res.status(410).json({ error: 'Retired demo venue cannot be recreated or synced.' });
+  }
   const venueData = req.body || {};
   const index = db.venues.findIndex(v => v.id === venueId);
+  if (index >= 0 && db.venues[index].isDeleted && venueData.restore !== true) {
+    return res.status(409).json({ error: 'Venue is deleted. Pass restore: true from Trash to reactivate it.' });
+  }
 
   // Field validation and whitelist
   const name = typeof venueData.name === 'string' ? venueData.name.trim() : '';
@@ -2900,10 +2925,12 @@ app.put('/api/admin/venues/:id', authenticateAdmin, async (req, res) => {
 
   let savedVenue;
   if (index >= 0) {
+    const isRestoring = venueData.restore === true && db.venues[index].isDeleted;
     savedVenue = {
       ...db.venues[index],
       ...sanitized,
       id: venueId,
+      ...(isRestoring ? { isDeleted: false, isActive: sanitized.isActive ?? true } : {}),
       updatedAt: new Date().toISOString()
     };
     db.venues[index] = savedVenue;

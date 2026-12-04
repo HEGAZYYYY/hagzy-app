@@ -17,6 +17,25 @@ import {
 import { notifyVenueOwner, sendSmsOrWhatsApp } from './_shared/notifications.ts';
 import { BOOKING_STATUS, canTransition } from './_shared/state_machine.ts';
 
+const RETIRED_DEMO_VENUE_IDS = new Set<string>([
+  'hagzy-demo-5egp',
+  'nader-el-khawaga-kafr-el-sheikh',
+  'kafr-sports-arena',
+  'kafr-bunker-lounge',
+  'kafr-larose-spa',
+  'smash-padel-tagamoa',
+  'zayed-padel-park',
+  'the-gentleman-barber-zayed',
+  'station-study-hub-dokki',
+  'soundwave-podcast-studio',
+  'hive-coworking-tagamoa',
+  'champions-turf-cairo',
+  'bunker-lounge-maadi',
+  'respawn-gaming-hub',
+  'letoile-beauty-cairo',
+  'enigma-escape-cairo',
+]);
+
 async function requireAdmin(c: any) {
   const authHeader = c.req.header('authorization') || '';
   if (!authHeader.startsWith('Bearer ')) return { error: c.json({ error: 'Missing admin token' }, 401) };
@@ -279,8 +298,14 @@ export function registerAdminAndPartnerRoutes(app: Hono) {
     if ('error' in auth) return auth.error;
 
     const venueId = c.req.param('id');
+    if (RETIRED_DEMO_VENUE_IDS.has(venueId)) {
+      return c.json({ error: 'Retired demo venue cannot be recreated or synced.' }, 410);
+    }
     const body = await c.req.json().catch(() => ({}));
     const existing = await loadFullVenueWithUnits(supabase, venueId);
+    if (existing && existing.isDeleted && body.restore !== true) {
+      return c.json({ error: 'Venue is deleted. Pass restore: true from Trash to reactivate it.' }, 409);
+    }
 
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!name && !existing) return c.json({ error: 'Venue name is required' }, 400);

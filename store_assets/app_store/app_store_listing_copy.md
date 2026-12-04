@@ -52,12 +52,13 @@ PRIVACY & ACCOUNT CONTROL
 Download Hagzy today and book your next spot in seconds.
 ```
 
-### What's New in Version 1.0.0
+### What's New in Version 1.0.3
 ```text
-Welcome to Hagzy 1.0!
-• Discover and book padel courts, football pitches, salons, gaming lounges, and escape rooms across Egypt.
-• Live availability, 15-minute slot holds, digital QR check-in passes, and 10-minute grace refunds to Hagzy Wallet.
-• Full English & Arabic (RTL) support, Light & high-contrast Dark Mode, Sign in with Apple, and built-in Partner Portal for venue owners.
+Welcome to Hagzy 1.0.3!
+• Redesigned Home launchpad with instant 2×2 category portals and active promo codes ready to tap and apply.
+• Real digital QR Check-In Passes and a live camera QR scanner in Partner Portal for 1-step guest check-in.
+• Upgraded Partner POS with bookings prioritized at the top and collapsible per-venue walk-in & slot blocker controls.
+• Live catalog sync improvements so deleted or retired venues never reappear.
 ```
 
 ---
@@ -110,12 +111,13 @@ Welcome to Hagzy 1.0!
 حمّل حجزي الآن واحجز مكانك القادم في ثوانٍ.
 ```
 
-### ما الجديد في الإصدار 1.0.0
+### ما الجديد في الإصدار 1.0.3
 ```text
-مرحباً بك في الإصدار 1.0 من حجزي!
-• اكتشف واحجز ملاعب البادل وكرة القدم والصالونات وغرف الهروب وصالات الألعاب في جميع محافظات مصر.
-• مواعيد متاحة لحظياً، بطاقات دخول QR فورية، وفترة سماح 10 دقائق لاسترداد العربون في محفظة حجزي.
-• دعم كامل للعربية (RTL) والإنجليزية، وضع ليلي مريح، تسجيل الدخول بحساب أبل، وبوابة شركاء مدمجة لأصحاب الأماكن.
+مرحباً بك في الإصدار 1.0.3 من حجزي!
+• شاشة رئيسية جديدة مع بوابات سريعة للأقسام وأكواد الخصم النشطة جاهزة للاستخدام بضغطة واحدة.
+• بطاقات دخول QR حقيقية وماسح كاميرا مباشر في بوابة الشركاء لتسجيل حضور العملاء في ثوانٍ.
+• تطوير شاشة الكاشير (POS) للشركاء بوضع الحجوزات في الأعلى وتنظيم أدوات حجز الزيارات وحجب المواعيد لكل مكان.
+• تحسين مزامنة الأماكن الحية وضمان عدم ظهور الأماكن المحذوفة أو التجريبية مجدداً.
 ```
 
 ---

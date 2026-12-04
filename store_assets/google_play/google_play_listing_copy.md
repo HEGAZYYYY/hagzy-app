@@ -98,17 +98,19 @@ Download Hagzy today and book your next spot in seconds.
 - **Account Deletion URL:** `https://hagzy.shop/delete-account.html`
 - **Release Notes (`en-US`, max 500 chars):**
   ```text
-  Welcome to Hagzy 1.0!
-  • Discover and book padel courts, football pitches, salons, gaming lounges, and escape rooms across Egypt.
-  • Live availability, 15-minute slot holds, digital QR check-in passes, and 10-minute grace refunds to Hagzy Wallet.
-  • Full English & Arabic (RTL) support, Light & high-contrast Dark Mode, and built-in Partner Portal for venue owners.
+  Hagzy 1.0.3 is here!
+  • Redesigned Home launchpad with instant 2×2 category portals and active promo codes ready to tap.
+  • Digital QR Check-In Passes + live camera QR scanner in Partner Portal for instant check-in.
+  • Upgraded Partner POS with bookings at the top and collapsible per-venue walk-in & slot blocker controls.
+  • Live catalog sync fixes so deleted venues stay removed.
   ```
 - **Release Notes (`ar`, max 500 chars):**
   ```text
-  مرحباً بك في الإصدار 1.0 من حجزي!
-  • اكتشف واحجز ملاعب البادل وكرة القدم والصالونات وغرف الهروب وصالات الألعاب في جميع محافظات مصر.
-  • مواعيد متاحة لحظياً، بطاقات دخول QR فورية، وفترة سماح 10 دقائق لاسترداد العربون في محفظة حجزي.
-  • دعم كامل للعربية (RTL) والإنجليزية، وضع ليلي مريح، وبوابة شركاء مدمجة لأصحاب الأماكن.
+  إصدار حجزي 1.0.3!
+  • شاشة رئيسية جديدة مع بوابات سريعة للأقسام وأكواد الخصم النشطة بضغطة واحدة.
+  • بطاقات دخول QR حقيقية وماسح كاميرا مباشر في بوابة الشركاء لتسجيل حضور العملاء فوراً.
+  • تطوير شاشة POS بوضع الحجوزات في الأعلى وتنظيم أدوات كل مكان بشكل مدمج.
+  • تحسين مزامنة الأماكن الحية وعدم ظهور الأماكن المحذوفة مجدداً.
   ```
 
 ---
