@@ -1609,29 +1609,6 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
   }
 
   Widget _buildActivePromosSection(bool arabic) {
-    final promos = [
-      (
-        code: 'WELCOME',
-        title: localized(arabic, '15% off first booking', 'خصم ١٥٪ على أول حجز'),
-        subtitle: localized(arabic, 'Max 100 EGP discount', 'بحد أقصى ١٠٠ ج.م'),
-      ),
-      (
-        code: 'HAGZY50',
-        title: localized(arabic, '50 EGP instant discount', 'خصم فوري ٥٠ ج.م'),
-        subtitle: localized(arabic, 'Min booking 150 EGP', 'للحجوزات من ١٥٠ ج.م'),
-      ),
-      (
-        code: 'PADEL100',
-        title: localized(arabic, '100 EGP off Sports', 'خصم ١٠٠ ج.م على الملاعب'),
-        subtitle: localized(arabic, 'Sports bookings 350+ EGP', 'لحجوزات الرياضة من ٣٥٠ ج.م'),
-      ),
-      (
-        code: 'HAGZY20',
-        title: localized(arabic, '20% off (max 150 EGP)', 'خصم ٢٠٪ (حتى ١٥٠ ج.م)'),
-        subtitle: localized(arabic, 'All venues supported', 'متاح على جميع الأماكن'),
-      ),
-    ];
-
     return HagzySurfaceCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1655,27 +1632,33 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: promos.map((p) {
+              children: kAvailablePromos.map((offer) {
+                final badge = offer.discountType == 'percent'
+                    ? '${offer.value.toStringAsFixed(0)}% ${localized(arabic, 'OFF', 'خصم')}'
+                    : '${formatMoney(offer.value)} ${localized(arabic, 'EGP OFF', 'ج.م خصم')}';
+                final description = arabic
+                    ? offer.arabicDescription
+                    : offer.englishDescription;
                 return Padding(
                   padding: const EdgeInsetsDirectional.only(end: 10),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
                     onTap: () {
-                      Clipboard.setData(ClipboardData(text: p.code));
+                      Clipboard.setData(ClipboardData(text: offer.code));
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           behavior: SnackBarBehavior.floating,
                           backgroundColor: kSnackBarBg,
                           content: Text(localized(
                             arabic,
-                            'Promo code ${p.code} copied — apply it at checkout!',
-                            'تم نسخ الكود ${p.code} — استخدمه عند الدفع!',
+                            'Promo code ${offer.code} copied — apply it at checkout!',
+                            'تم نسخ الكود ${offer.code} — استخدمه عند الدفع!',
                           )),
                         ),
                       );
                     },
                     child: Container(
-                      width: 178,
+                      width: 196,
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: kSurfaceSubtle,
@@ -1689,7 +1672,7 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  p.code,
+                                  offer.code,
                                   style: hagzyMonoStyle(
                                     color: kBrandAccent,
                                     fontSize: 12.5,
@@ -1703,7 +1686,7 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            p.title,
+                            badge,
                             style: TextStyle(
                               color: kInk,
                               fontSize: 12,
@@ -1714,7 +1697,7 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            p.subtitle,
+                            description,
                             style: TextStyle(color: kMuted, fontSize: 11),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -1914,7 +1897,7 @@ class _SettingTile extends StatelessWidget {
                     Icon(
                       icon,
                       size: 18,
-                      color: isDark ? kVolt : kObsidian,
+                      color: isDark ? kBrandAccent : kObsidian,
                     ),
               ),
               const SizedBox(width: 14),

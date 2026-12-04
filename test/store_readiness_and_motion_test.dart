@@ -250,7 +250,13 @@ void main() {
     await tester.scrollUntilVisible(
       deleteBtn,
       200,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          )
+          .first,
     );
     await tester.tap(deleteBtn);
     await tester.pumpAndSettle();
@@ -325,7 +331,11 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        // Switch across Bookings and Profile tabs too
+        // Switch across Explore, Bookings, and Profile tabs too
+        await tester.tap(
+          find.text(lang == 'AR' ? 'استكشف' : 'Explore').last,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(
           find.text(lang == 'AR' ? 'حجوزاتي' : 'Bookings').last,
         );
@@ -528,11 +538,15 @@ void main() {
       await tester.pumpAndSettle();
 
       final deleteBtn = find.byKey(const Key('delete_account_button'));
+      final profileScrollable = find.byType(Scrollable).first;
       await tester.scrollUntilVisible(
         deleteBtn,
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: profileScrollable,
       );
+      // Clear the floating bottom dock overlay before tapping.
+      await tester.drag(profileScrollable, const Offset(0, -160));
+      await tester.pumpAndSettle();
       await tester.tap(deleteBtn);
       await tester.pumpAndSettle();
 

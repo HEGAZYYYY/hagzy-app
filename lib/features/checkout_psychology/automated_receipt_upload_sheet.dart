@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/models/models_v2.dart';
 import '../../core/services/receipt_ocr_verifier.dart';
+import '../../theme/hagzy_theme.dart';
 
 /// Automated InstaPay & Mobile Wallet Receipt OCR Upload Sheet (Track B Solo-Founder Automation)
 class AutomatedReceiptUploadSheet extends StatefulWidget {
@@ -148,19 +149,18 @@ class _AutomatedReceiptUploadSheetState
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: _ocrResult!.isValid
-                    ? Colors.green.withValues(alpha: 0.12)
-                    : Colors.red.withValues(alpha: 0.12),
+                color: (_ocrResult!.isValid ? kSuccess : kError)
+                    .withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: _ocrResult!.isValid ? Colors.greenAccent : Colors.redAccent,
+                  color: _ocrResult!.isValid ? kSuccess : kError,
                 ),
               ),
               child: Row(
                 children: [
                   Icon(
                     _ocrResult!.isValid ? Icons.check_circle_rounded : Icons.error_outline_rounded,
-                    color: _ocrResult!.isValid ? Colors.greenAccent : Colors.redAccent,
+                    color: _ocrResult!.isValid ? kSuccess : kError,
                     size: 20,
                   ),
                   const SizedBox(width: 8),
@@ -174,7 +174,7 @@ class _AutomatedReceiptUploadSheetState
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: _ocrResult!.isValid ? Colors.greenAccent : Colors.redAccent,
+                        color: _ocrResult!.isValid ? kSuccess : kError,
                       ),
                     ),
                   ),

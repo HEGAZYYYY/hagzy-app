@@ -710,7 +710,7 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
   app.get('/api/bookings/:id', async c => {
     const { data: bRow } = await supabase.from('bookings').select('*').eq('id', c.req.param('id')).maybeSingle();
     if (!bRow) return c.json({ error: 'Booking not found' }, 404);
-    const full = mapBookingRowToJson(bRow);
+    const full = await attachBookingQrMeta(mapBookingRowToJson(bRow));
     const { phone: _p, email: _e, customerPhone: _cp, customerEmail: _ce, ownerId: _o, paymentReference: _pr, ...safe } = full;
     return c.json({ success: true, booking: safe });
   });
@@ -814,7 +814,7 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       .select('*')
       .single();
 
-    return c.json({ success: true, booking: mapBookingRowToJson(updated!) });
+    return c.json({ success: true, booking: await attachBookingQrMeta(mapBookingRowToJson(updated!)) });
   });
 
   // Fawry reference generation

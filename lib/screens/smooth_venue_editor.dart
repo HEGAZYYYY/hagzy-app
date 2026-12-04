@@ -785,7 +785,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                                      style: TextStyle(
                                        fontSize: 13,
                                        height: 1.45,
-                                       color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
+                                       color: kInk,
                                      ),
                                    ),
                                  ],
@@ -805,7 +805,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                                         item.kind,
                                         style: TextStyle(
                                           fontSize: 11,
-                                          color: isDark ? const Color(0xFFCBD5E1) : Colors.grey.shade700,
+                                          color: kMuted,
                                           fontWeight: FontWeight.w600,
                                         ),
                                       ),

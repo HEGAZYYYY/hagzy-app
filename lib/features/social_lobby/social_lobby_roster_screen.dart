@@ -91,7 +91,7 @@ class _SocialLobbyRosterScreenState extends State<SocialLobbyRosterScreen> {
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        backgroundColor: Colors.green,
+        backgroundColor: kSuccess,
         content: Text(
           widget.isArabic
               ? 'تم تأكيد حجز مكانك في الشلة بنجاح! 🚀'
@@ -178,9 +178,7 @@ class _SocialLobbyRosterScreenState extends State<SocialLobbyRosterScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: isFull
-                            ? Colors.red.withValues(alpha: 0.2)
-                            : Colors.greenAccent.withValues(alpha: 0.2),
+                        color: (isFull ? kError : kSuccess).withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
@@ -188,7 +186,7 @@ class _SocialLobbyRosterScreenState extends State<SocialLobbyRosterScreen> {
                             ? (widget.isArabic ? 'مكتمل' : 'Full')
                             : (widget.isArabic ? 'باقي $spotsRemaining مكان' : '$spotsRemaining spots left'),
                         style: TextStyle(
-                          color: isFull ? Colors.redAccent : Colors.greenAccent,
+                          color: isFull ? kError : kSuccess,
                           fontSize: 12.0,
                           fontWeight: FontWeight.bold,
                         ),
@@ -208,7 +206,7 @@ class _SocialLobbyRosterScreenState extends State<SocialLobbyRosterScreen> {
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    const Icon(Icons.location_on_rounded, size: 15, color: Colors.indigoAccent),
+                    Icon(Icons.location_on_rounded, size: 15, color: kBrandAccent),
                     const SizedBox(width: 4),
                     Text(
                       '${_lobby.venueName ?? "Hagzy Venue"} • ${_lobby.unitName ?? "Unit"} (${_lobby.venueCity ?? "Egypt"})',
@@ -223,7 +221,7 @@ class _SocialLobbyRosterScreenState extends State<SocialLobbyRosterScreen> {
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    const Icon(Icons.access_time_filled_rounded, size: 15, color: Colors.indigoAccent),
+                    Icon(Icons.access_time_filled_rounded, size: 15, color: kBrandAccent),
                     const SizedBox(width: 4),
                     Text(
                       '${_lobby.startTime.hour.toString().padLeft(2, '0')}:${_lobby.startTime.minute.toString().padLeft(2, '0')} - ${_lobby.endTime.hour.toString().padLeft(2, '0')}:${_lobby.endTime.minute.toString().padLeft(2, '0')}',
@@ -265,8 +263,8 @@ class _SocialLobbyRosterScreenState extends State<SocialLobbyRosterScreen> {
                       const SizedBox(height: 2),
                       Text(
                         '${_lobby.perPersonShareEgp.toStringAsFixed(0)} EGP',
-                        style: const TextStyle(
-                          color: Colors.greenAccent,
+                        style: TextStyle(
+                          color: kSuccess,
                           fontSize: 22,
                           fontWeight: FontWeight.w900,
                         ),
@@ -277,15 +275,15 @@ class _SocialLobbyRosterScreenState extends State<SocialLobbyRosterScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
-                    color: Colors.greenAccent.withValues(alpha: 0.12),
+                    color: kSuccess.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
                     widget.isArabic
                         ? 'الإجمالي: ${_lobby.totalPriceEgp.toStringAsFixed(0)} ج.م'
                         : 'Total: ${_lobby.totalPriceEgp.toStringAsFixed(0)} EGP',
-                    style: const TextStyle(
-                      color: Colors.greenAccent,
+                    style: TextStyle(
+                      color: kSuccess,
                       fontWeight: FontWeight.bold,
                       fontSize: 12.5,
                     ),
@@ -347,19 +345,19 @@ class _SocialLobbyRosterScreenState extends State<SocialLobbyRosterScreen> {
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: isFilled
-                      ? Colors.greenAccent.withValues(alpha: 0.3)
-                      : theme.dividerColor.withValues(alpha: 0.15),
+                      ? kSuccess.withValues(alpha: 0.3)
+                      : kBorder,
                 ),
               ),
               child: Row(
                 children: [
                   CircleAvatar(
                     radius: 16,
-                    backgroundColor: isFilled ? Colors.indigoAccent : Colors.grey.shade800,
+                    backgroundColor: isFilled ? kAccentSurface : kSurfaceSubtle,
                     child: Icon(
                       isFilled ? Icons.person_rounded : Icons.person_add_rounded,
                       size: 18,
-                      color: isFilled ? Colors.white : Colors.grey,
+                      color: isFilled ? Colors.white : kMuted,
                     ),
                   ),
                   const SizedBox(width: 12),

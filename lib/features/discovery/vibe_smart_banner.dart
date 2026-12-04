@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/utils/smart_defaults.dart';
+import '../../theme/hagzy_theme.dart';
 
 /// Dynamic Smart Defaults Header Banner enforcing Principle 1
 class VibeSmartBanner extends StatelessWidget {
@@ -36,20 +37,14 @@ class VibeSmartBanner extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         gradient: LinearGradient(
           colors: isDay
-              ? const [Color(0xFF062E24), Color(0xFF047857)]
-              : const [Color(0xFF0B131E), Color(0xFF064E3B)],
+              ? const [Color(0xFF24211E), Color(0xFF171614)]
+              : const [Color(0xFF1C1A18), Color(0xFF121110)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.15),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        boxShadow: HagzyTheme.softShadow,
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.12),
+          color: kVermilion.withValues(alpha: 0.28),
           width: 1.0,
         ),
       ),
@@ -72,7 +67,7 @@ class VibeSmartBanner extends StatelessWidget {
                       size: 14,
                       color: isDay
                           ? const Color(0xFFFBBF24)
-                          : const Color(0xFF6EE7B7),
+                          : const Color(0xFFFF5C40),
                     ),
                     const SizedBox(width: 5),
                     Text(
@@ -93,14 +88,14 @@ class VibeSmartBanner extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: Colors.greenAccent.withValues(alpha: 0.18),
+                    color: const Color(0xFF4ADE80).withValues(alpha: 0.18),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
                     isArabic ? '$openVenuesCount متاح الآن' : '$openVenuesCount Open Now',
                     style: const TextStyle(
                       fontSize: 12.0,
-                      color: Colors.greenAccent,
+                      color: Color(0xFF4ADE80),
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -124,7 +119,7 @@ class VibeSmartBanner extends StatelessWidget {
             child: ElevatedButton(
               onPressed: onCtaPressed,
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF059669),
+                backgroundColor: kVermilion,
                 foregroundColor: Colors.white,
                 elevation: 0,
                 shape: RoundedRectangleBorder(

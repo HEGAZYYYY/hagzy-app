@@ -133,6 +133,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
+    expect(find.text('Explore All Venues'), findsOneWidget);
+    await tester.ensureVisible(find.text('Explore All Venues'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Explore All Venues'));
+    await tester.pumpAndSettle();
     expect(find.byType(BookTab), findsOneWidget);
   });
 

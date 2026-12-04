@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/models/models_v2.dart';
+import '../../theme/hagzy_theme.dart';
 import '../../widgets/hagzy_motion.dart';
 
 /// Polymorphic Booking Bottom Sheet (Rule #1 & Principle 2)
@@ -353,15 +354,13 @@ class _UniversalBookingBottomSheetState
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color: Colors.green.withValues(alpha: 0.15),
+                color: kSuccess.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
                 '${pricing.rateAppliedEgp.toStringAsFixed(0)} ${isAr ? "ج.م / فرد" : "EGP/ea"}',
                 style: TextStyle(
-                  color: theme.brightness == Brightness.dark
-                      ? Colors.greenAccent
-                      : const Color(0xFF047857),
+                  color: kSuccess,
                   fontWeight: FontWeight.bold,
                   fontSize: 12,
                 ),
@@ -430,9 +429,7 @@ class _UniversalBookingBottomSheetState
                       fontSize: 12.0,
                       fontWeight: isCurrentTier ? FontWeight.bold : FontWeight.normal,
                       color: isCurrentTier
-                          ? (theme.brightness == Brightness.dark
-                              ? const Color(0xFF6EE7B7)
-                              : const Color(0xFF047857))
+                          ? kSuccess
                           : null,
                     ),
                   ),
@@ -704,8 +701,8 @@ class _UniversalBookingBottomSheetState
               child: FilledButton(
                 onPressed: () => _handleLockAndProceed(pricing),
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF047857),
-                  foregroundColor: Colors.white,
+                  backgroundColor: kAccentSurface,
+                  foregroundColor: kAccentOnSurface,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),

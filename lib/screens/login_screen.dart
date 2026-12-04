@@ -1399,35 +1399,27 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
               arabic: arabic,
               onTap: _signInWithGoogle,
             ),
-          if (kIsWeb &&
-              (defaultTargetPlatform == TargetPlatform.iOS ||
-                  defaultTargetPlatform == TargetPlatform.macOS)) ...[
-            const SizedBox(height: 10),
-            _SocialSignInButton(
-              provider: 'apple',
-              arabic: arabic,
-              onTap: _signInWithApple,
-            ),
-          ],
         ],
         const SizedBox(height: 18),
         Row(
           children: [
             const Expanded(child: Divider()),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                localized(
-                  arabic,
-                  'or continue with email',
-                  'أو المتابعة بالبريد الإلكتروني',
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: kMuted,
+            Flexible(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  localized(
+                    arabic,
+                    'or continue with email',
+                    'أو المتابعة بالبريد الإلكتروني',
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: kMuted,
+                  ),
                 ),
               ),
             ),
@@ -1526,9 +1518,9 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w800,
-                  color: kDarkMode.value ? kVolt : kObsidian,
+                  color: kDarkMode.value ? kBrandAccent : kObsidian,
                   decoration: TextDecoration.underline,
-                  decorationColor: kDarkMode.value ? kVolt : kObsidian,
+                  decorationColor: kDarkMode.value ? kBrandAccent : kObsidian,
                 ),
               ),
             ),

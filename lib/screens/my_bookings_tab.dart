@@ -1,13 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../hagzy_api.dart';
 import '../models/models.dart';
 import '../theme/hagzy_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/qr_pass_modal.dart';
 import 'unified_payment_screen.dart';
 import '../core/models/models_v2.dart';
 import '../features/checkout_psychology/checkout_psychology.dart';
@@ -35,6 +36,7 @@ class MyBookingsTab extends StatefulWidget {
     this.onRefresh,
     this.onScreenOpened,
     this.onUpdateReminder,
+    this.bookingsListenable,
   });
 
   /// Pull-to-refresh handler (re-syncs bookings from the server).
@@ -42,6 +44,7 @@ class MyBookingsTab extends StatefulWidget {
   final Future<void> Function()? onScreenOpened;
   final Future<void> Function(Booking booking, int offsetMinutes)?
       onUpdateReminder;
+  final ValueListenable<List<Booking>>? bookingsListenable;
   final List<Venue> venues;
   final List<Booking> bookings;
   final String? userToken;
@@ -76,9 +79,7 @@ class MyBookingsTab extends StatefulWidget {
 }
 
 class _MyBookingsTabState extends State<MyBookingsTab> {
-  bool _lookingUp = false;
   bool _showPastBookings = false;
-  String? _lookupError;
   Timer? _liveRefreshTimer;
 
   @override
@@ -267,181 +268,6 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
     );
   }
 
-  Future<void> _lookupByPhone() async {
-    var phone = '';
-    final confirmed = await showHagzyAdaptiveModal<bool>(
-      context: context,
-      builder: (ctx, isSheet) => HagzyModalCard(
-        isSheet: isSheet,
-        icon: Icons.phone_outlined,
-        title: localized(widget.arabic, 'Find my bookings', 'ابحث عن حجوزاتي'),
-        subtitle: localized(
-          widget.arabic,
-          'Enter the mobile number you booked with to sync your passes.',
-          'أدخل رقم الهاتف المستخدم في الحجز لمزامنة حجوزاتك.',
-        ),
-        onClose: () => Navigator.pop(ctx, false),
-        primaryUseFilledButton: true,
-        primaryLabel: localized(widget.arabic, 'Search', 'بحث'),
-        onPrimary: () => Navigator.pop(ctx, true),
-        secondaryLabel: localized(widget.arabic, 'Cancel', 'إلغاء'),
-        onSecondary: () => Navigator.pop(ctx, false),
-        content: TextField(
-          autofocus: true,
-          keyboardType: TextInputType.phone,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) => Navigator.pop(ctx, true),
-          decoration: InputDecoration(
-            labelText:
-                localized(widget.arabic, 'Phone number', 'رقم الهاتف'),
-            hintText: '+20 10 1234 5678',
-            prefixIcon: const Icon(Icons.phone_outlined),
-          ),
-          onChanged: (value) => phone = value,
-        ),
-      ),
-    );
-    if (confirmed != true || phone.trim().isEmpty) return;
-    setState(() {
-      _lookingUp = true;
-      _lookupError = null;
-    });
-    try {
-      await widget.api.requestCustomerOtp(phone);
-      if (!mounted) return;
-      var otpCode = '';
-      final otpConfirmed = await showHagzyAdaptiveModal<bool>(
-        context: context,
-        builder: (ctx, isSheet) => HagzyModalCard(
-          isSheet: isSheet,
-          icon: Icons.lock_outline_rounded,
-          title: localized(
-              widget.arabic, 'Verify phone (OTP)', 'رمز التحقق (OTP)'),
-          subtitle: localized(
-            widget.arabic,
-            'Enter the 6-digit code sent to $phone.',
-            'أدخل رمز التحقق المرسل إلى $phone.',
-          ),
-          onClose: () => Navigator.pop(ctx, false),
-          primaryUseFilledButton: true,
-          primaryLabel: localized(widget.arabic, 'Verify', 'تحقق'),
-          onPrimary: () => Navigator.pop(ctx, true),
-          secondaryLabel: localized(widget.arabic, 'Cancel', 'إلغاء'),
-          onSecondary: () => Navigator.pop(ctx, false),
-          content: TextField(
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => Navigator.pop(ctx, true),
-            decoration: InputDecoration(
-              labelText: localized(
-                  widget.arabic, '6-digit verification code', 'رمز التحقق من ٦ أرقام'),
-              hintText: '123456',
-              prefixIcon: const Icon(Icons.lock_outline),
-            ),
-            onChanged: (value) => otpCode = value,
-          ),
-        ),
-      );
-      if (otpConfirmed != true || otpCode.trim().isEmpty) return;
-      final verified = await widget.api.verifyCustomerOtp(phone, otpCode);
-      final customerToken = verified['token'] as String?;
-      final cust = verified['customer'] as Map<String, dynamic>?;
-      final custName = cust?['name'] as String? ?? '';
-      final custEmail = cust?['email'] as String? ?? '';
-      final custBalance = (cust?['walletBalance'] as num?)?.toDouble();
-
-      if (widget.onSignIn != null) {
-        await widget.onSignIn!(
-          name: custName,
-          email: custEmail,
-          phone: phone,
-          token: customerToken,
-          walletBalance: custBalance,
-        );
-      }
-      final results = await widget.api.bookingsByPhone(
-        phone,
-        customerToken: customerToken,
-      );
-      final found = results
-          .map((item) => Booking.fromJson(item as Map<String, dynamic>))
-          .toList();
-      if (!mounted) return;
-      if (found.isEmpty) {
-        await showHagzyAdaptiveModal<void>(
-          context: context,
-          builder: (ctx, isSheet) => HagzyModalCard(
-            isSheet: isSheet,
-            centerHeader: true,
-            icon: Icons.event_busy_outlined,
-            title: localized(
-                widget.arabic, 'No bookings found', 'لم يتم العثور على حجوزات'),
-            subtitle: localized(
-                widget.arabic,
-                'No active bookings were found for this phone number.',
-                'لا توجد حجوزات نشطة لهذا الرقم.'),
-            onClose: () => Navigator.pop(ctx),
-            primaryLabel: localized(widget.arabic, 'OK', 'حسناً'),
-            onPrimary: () => Navigator.pop(ctx),
-          ),
-        );
-      } else {
-        await showHagzyAdaptiveModal<void>(
-          context: context,
-          maxWidth: 460,
-          builder: (ctx, isSheet) => HagzyModalCard(
-            isSheet: isSheet,
-            scrollable: false,
-            icon: Icons.event_available_rounded,
-            title: localized(
-                widget.arabic, 'Bookings found', 'تم العثور على حجوزات'),
-            onClose: () => Navigator.pop(ctx),
-            primaryLabel: localized(widget.arabic, 'Close', 'إغلاق'),
-            onPrimary: () => Navigator.pop(ctx),
-            content: SizedBox(
-              height: 300,
-              child: ListView.separated(
-                itemCount: found.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 6),
-                itemBuilder: (ctx2, index) {
-                  final b = found[index];
-                  final venue = widget.venues
-                      .where((v) => v.id == b.venueId)
-                      .firstOrNull;
-                  final statusLabel = b.isConfirmed
-                      ? localized(widget.arabic, 'Confirmed', 'مؤكد')
-                      : b.isPendingPayment
-                          ? localized(widget.arabic, 'Pending', 'معلق')
-                          : localized(widget.arabic, 'Expired', 'منتهي');
-                  return HagzyGroupedRow(
-                    icon: venue?.type.icon ?? Icons.calendar_today_rounded,
-                    title: b.customer,
-                    subtitle:
-                        '${venue != null ? displayLocalizedTitle(venue.name, widget.arabic) : b.venueId} · ${formatDateTime(b.startsAt)} · $statusLabel',
-                    trailing: Text(
-                      '${formatMoney(b.price)} EGP',
-                      style: TextStyle(
-                        color: kSuccess,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        );
-      }
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _lookupError = friendlyError(error, arabic: widget.arabic));
-    } finally {
-      if (mounted) setState(() => _lookingUp = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return _buildBookings(context);
@@ -563,30 +389,6 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                 : localized(arabic, 'Explore venues', 'استكشف الأماكن'),
             actionIcon: Icons.explore_outlined,
           ),
-          if (widget.apiConfigured) ...[
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: _lookingUp ? null : _lookupByPhone,
-                icon: _lookingUp
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.phone_outlined),
-                label: Text(localized(arabic, 'Find my bookings by phone',
-                    'ابحث عن حجوزاتي برقم الهاتف')),
-              ),
-            ),
-            if (_lookupError != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _lookupError!,
-                style: const TextStyle(color: Colors.redAccent, fontSize: 12),
-              ),
-            ],
-          ],
         ],
             ),
           ),
@@ -925,7 +727,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                               child: Row(
                                 children: [
                                   Icon(Icons.schedule_rounded,
-                                      color: kDarkMode.value ? kVolt : kObsidian,
+                                      color: kDarkMode.value ? kBrandAccent : kObsidian,
                                       size: 17),
                                   const SizedBox(width: 9),
                                   Expanded(
@@ -942,7 +744,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                                   Text(
                                     '${formatMoney(booking.price)} ${localized(arabic, 'EGP', 'جنيه')}',
                                     style: hagzyMonoStyle(
-                                      color: kDarkMode.value ? kVolt : kObsidian,
+                                      color: kDarkMode.value ? kBrandAccent : kObsidian,
                                       fontWeight: FontWeight.w900,
                                       fontSize: 14.5,
                                       arabic: arabic,
@@ -1211,7 +1013,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                                 icon: Icon(Icons.qr_code_2_rounded,
                                     size: 16,
                                     color:
-                                        kDarkMode.value ? kVolt : kObsidian),
+                                        kDarkMode.value ? kBrandAccent : kObsidian),
                                 label: Text(
                                   localized(arabic, 'QR Check-In Pass',
                                       'بطاقة الدخول QR'),
@@ -1231,7 +1033,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                               ),
                               icon: Icon(Icons.directions_outlined,
                                   size: 16,
-                                  color: kDarkMode.value ? kVolt : kObsidian),
+                                  color: kDarkMode.value ? kBrandAccent : kObsidian),
                               label: Text(
                                 localized(arabic, 'Directions', 'الاتجاهات'),
                                 style: const TextStyle(
@@ -1251,7 +1053,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                                 icon: Icon(Icons.replay_rounded,
                                     size: 16,
                                     color:
-                                        kDarkMode.value ? kVolt : kObsidian),
+                                        kDarkMode.value ? kBrandAccent : kObsidian),
                                 label: Text(
                                   localized(arabic, 'Book Again',
                                       'احجز مرة أخرى'),
@@ -1272,7 +1074,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                               ),
                               icon: Icon(Icons.receipt_long_rounded,
                                   size: 16,
-                                  color: kDarkMode.value ? kVolt : kObsidian),
+                                  color: kDarkMode.value ? kBrandAccent : kObsidian),
                               label: Text(
                                 localized(arabic, 'Receipt', 'الفاتورة'),
                                 style: const TextStyle(
@@ -1296,7 +1098,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                                     Icons.notifications_active_outlined,
                                     size: 16,
                                     color:
-                                        kDarkMode.value ? kVolt : kObsidian),
+                                        kDarkMode.value ? kBrandAccent : kObsidian),
                                 label: Text(
                                   _reminderLabel(
                                       booking.reminderOffsetMinutes, arabic),
@@ -1320,7 +1122,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                                 ),
                                 icon: Icon(Icons.share_rounded,
                                     size: 16,
-                                    color: kDarkMode.value ? kVolt : kObsidian),
+                                    color: kDarkMode.value ? kBrandAccent : kObsidian),
                                 label: Text(
                                   booking.splitCount > 1
                                       ? localized(
@@ -1351,7 +1153,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                                 ),
                                 icon: Icon(Icons.schedule_rounded,
                                     size: 16,
-                                    color: kDarkMode.value ? kVolt : kObsidian),
+                                    color: kDarkMode.value ? kBrandAccent : kObsidian),
                                 label: Text(
                                   localized(arabic, 'Reschedule', 'تغيير الموعد'),
                                   style: const TextStyle(
@@ -1436,332 +1238,17 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
 
   Future<void> _showQrPassModal(
       Booking booking, Venue? venue, VenueItem? space) async {
-    final arabic = widget.arabic;
-    final qrPayload = booking.qrCheckInUrl.isNotEmpty
-        ? booking.qrCheckInUrl
-        : 'https://hagzy.shop/partner?scanBooking=${Uri.encodeComponent(booking.id)}'
-            '${booking.qrSignature.isNotEmpty ? '&sig=${Uri.encodeComponent(booking.qrSignature)}' : ''}';
-    final paidAmount = booking.actualPaidAmount ??
-        (booking.isConfirmed
-            ? (booking.dueNow != null && booking.dueNow! > 0
-                ? booking.dueNow!
-                : (venue != null
-                    ? booking.price * venue.depositPercent / 100
-                    : booking.price * 0.25))
-            : 0.0);
-    final remainingDue = (booking.price - paidAmount).clamp(0.0, booking.price);
-
-    await showHagzyDialog<void>(
+    await showHagzyQrPassModal(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: kObsidian,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: kVolt.withValues(alpha: 0.40), width: 1.2),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 372),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Top Architectural Boarding Pass Header
-                Container(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 12, 16),
-                  decoration: const BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(color: Color(0xFF26262F)),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      const HagzyBrandSymbol(
-                        size: 36,
-                        variant: HagzyBrandVariant.volt,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              localized(arabic, 'HAGZY CHECK-IN PASS',
-                                  'بطاقة دخول حجزي'),
-                              style: hagzyMonoStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w800,
-                                color: kVolt,
-                                letterSpacing: 1.0,
-                                arabic: arabic,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              venue?.name ?? booking.venueId,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: MaterialLocalizations.of(ctx).closeButtonTooltip,
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size(44, 44),
-                          fixedSize: const Size(44, 44),
-                          backgroundColor: Colors.white.withValues(alpha: 0.08),
-                          shape: const CircleBorder(),
-                        ),
-                        onPressed: () => Navigator.pop(ctx),
-                        icon: const Icon(Icons.close_rounded,
-                            size: 19, color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
-                  child: Column(
-                    children: [
-                      // Optical White QR Chamber with Electric Volt Frame
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius:
-                              BorderRadius.circular(HagzyTokens.radiusLarge),
-                          border: Border.all(
-                              color: kVolt.withValues(alpha: 0.85), width: 2.0),
-                          boxShadow: [
-                            BoxShadow(
-                              color: kVolt.withValues(alpha: 0.18),
-                              blurRadius: 24,
-                              spreadRadius: -4,
-                            ),
-                          ],
-                        ),
-                        child: QrImageView(
-                          data: qrPayload,
-                          version: QrVersions.auto,
-                          size: 180,
-                          backgroundColor: Colors.white,
-                          eyeStyle: const QrEyeStyle(
-                            eyeShape: QrEyeShape.square,
-                            color: kObsidian,
-                          ),
-                          dataModuleStyle: const QrDataModuleStyle(
-                            dataModuleShape: QrDataModuleShape.square,
-                            color: kObsidian,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 6,
-                        runSpacing: 2,
-                        children: [
-                          Text(
-                            space?.name ?? booking.itemId,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14,
-                              color: Colors.white,
-                            ),
-                          ),
-                          Text(
-                            '·',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14,
-                              color: Colors.white.withValues(alpha: 0.6),
-                            ),
-                          ),
-                          Directionality(
-                            textDirection: TextDirection.ltr,
-                            child: Text(
-                              formatDateTime(booking.startsAt),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'REF: ${booking.id}',
-                        style: hagzyMonoStyle(
-                          fontSize: 11.5,
-                          color: Colors.white.withValues(alpha: 0.56),
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      HagzyMonoTag(
-                        label: booking.checkedIn
-                            ? localized(
-                                arabic, 'CHECKED IN ✓', 'تم تسجيل الحضور ✓')
-                            : (booking.isConfirmed
-                                ? localized(
-                                    arabic, 'CONFIRMED PASS', 'حجز مؤكد')
-                                : localized(arabic, 'HOLD · AWAITING DEPOSIT',
-                                    'حجز مؤقت')),
-                        backgroundColor: booking.isConfirmed
-                            ? kVermilion
-                            : const Color(0xFF292112),
-                        foregroundColor: booking.isConfirmed
-                            ? Colors.white
-                            : const Color(0xFFFBBF24),
-                        borderColor: booking.isConfirmed
-                            ? kVermilion
-                            : const Color(0xFFF59E0B).withValues(alpha: 0.45),
-                        dotColor: booking.isConfirmed ? Colors.white : kSignal,
-                      ),
-                      const SizedBox(height: 16),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1B1917),
-                          borderRadius:
-                              BorderRadius.circular(HagzyTokens.radiusSmall),
-                          border: Border.all(color: const Color(0xFF2E2A25)),
-                        ),
-                        child: Column(
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  localized(
-                                      arabic, 'Deposit Paid', 'العربون المدفوع'),
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color:
-                                          Colors.white.withValues(alpha: 0.65)),
-                                ),
-                                Text(
-                                  '${formatMoney(paidAmount)} EGP',
-                                  style: hagzyMonoStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12.5,
-                                    color: kVermilion,
-                                    arabic: arabic,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 8),
-                              child:
-                                  Divider(height: 1, color: Color(0xFF2E2A25)),
-                            ),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  localized(arabic, 'Due at Venue',
-                                      'المتبقي عند الوصول'),
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color:
-                                          Colors.white.withValues(alpha: 0.65)),
-                                ),
-                                Text(
-                                  '${formatMoney(remainingDue)} EGP',
-                                  style: hagzyMonoStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12.5,
-                                    color: Colors.white,
-                                    arabic: arabic,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: kVermilion,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                  HagzyTokens.radiusSmall),
-                            ),
-                          ),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _openMaps(venue);
-                          },
-                          icon: const Icon(Icons.directions_outlined,
-                              size: 16, color: Colors.white),
-                          label: Text(
-                            localized(arabic, 'Directions', 'الاتجاهات'),
-                            style: const TextStyle(
-                              fontSize: 13.0,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (widget.onUpdateReminder != null &&
-                          !booking.cancelled &&
-                          !booking.checkedIn) ...[
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              side: const BorderSide(color: Color(0xFF2D2D38)),
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 10),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(
-                                    HagzyTokens.radiusMedium),
-                              ),
-                            ),
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              _showReminderPicker(booking);
-                            },
-                            icon: Icon(Icons.notifications_active_outlined,
-                                size: 15, color: kVolt),
-                            label: Text(
-                              '${localized(arabic, "WhatsApp Reminder:", "تذكير واتساب:")} ${_reminderLabel(booking.reminderOffsetMinutes, arabic)}',
-                              style: const TextStyle(
-                                  fontSize: 12.0, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      booking: booking,
+      venue: venue,
+      space: space,
+      arabic: widget.arabic,
+      bookingsListenable: widget.bookingsListenable,
+      onDirections: () => _openMaps(venue),
+      onReminderTap: widget.onUpdateReminder != null
+          ? () => _showReminderPicker(booking)
+          : null,
     );
   }
 

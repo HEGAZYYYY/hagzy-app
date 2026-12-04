@@ -130,10 +130,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pumpWidget(const HagzyApp());
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Explore').last);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Nile Padel'),
       200,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          )
+          .first,
     );
     expect(find.text('Nile Padel'), findsOneWidget);
     await tester.ensureVisible(find.text('Nile Padel'));
@@ -185,15 +193,22 @@ void main() {
     );
     await tester.tap(find.text('All Places'));
     await tester.pumpAndSettle();
+    final verticalScrollable = find
+        .byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        )
+        .first;
     await tester.scrollUntilVisible(
       find.textContaining('Court 1 · 500 EGP/h'),
       200,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalScrollable,
     );
     await tester.scrollUntilVisible(
       find.text('10:00 PM'),
       200,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalScrollable,
     );
     await tester.ensureVisible(find.text('10:00 PM'));
     await tester.pumpAndSettle();
@@ -267,6 +282,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pumpWidget(const HagzyApp());
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Explore').last);
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Entertainment'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Entertainment'));
@@ -300,7 +317,10 @@ void main() {
     await tester.pumpWidget(const HagzyApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('Book your next spot'), findsOneWidget);
+    expect(find.text('Welcome to Hagzy'), findsOneWidget);
+    await tester.tap(find.text('Explore').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Explore Venues'), findsOneWidget);
     expect(find.text('Venue owner'), findsNothing);
     expect(find.text('Continue as admin'), findsNothing);
     expect(find.text('Manage'), findsNothing);
@@ -333,11 +353,19 @@ void main() {
       (tester) async {
     await tester.pumpWidget(const HagzyApp());
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Explore').last);
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Entertainment'));
     await tester.tap(find.text('Entertainment'));
     await tester.pumpAndSettle();
     await tester.drag(
-      find.byType(Scrollable).first,
+      find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          )
+          .first,
       const Offset(0, 1600),
     );
     await tester.pumpAndSettle();
@@ -346,7 +374,13 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('No Places Found Here'),
       200,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          )
+          .first,
     );
     expect(find.text('No Places Found Here'), findsOneWidget);
     expect(find.text('Your Booking'), findsNothing);
@@ -386,12 +420,16 @@ void main() {
 
     expect(find.text('حجزي'), findsOneWidget);
     expect(find.text('Hagzy · حجزي'), findsNothing);
-    expect(find.text('احجز مكانك في لحظة'), findsOneWidget);
+    expect(find.text('أهلاً بك في حجزي'), findsOneWidget);
     expect(find.text('Book your next spot'), findsNothing);
     expect(
-      Directionality.of(tester.element(find.text('احجز مكانك في لحظة'))),
+      Directionality.of(tester.element(find.text('أهلاً بك في حجزي'))),
       TextDirection.rtl,
     );
+
+    await tester.tap(find.text('استكشف').last);
+    await tester.pumpAndSettle();
+    expect(find.text('استكشف الأماكن'), findsOneWidget);
 
     await tester.tap(find.text('تغيير'));
     await tester.pumpAndSettle();
@@ -654,6 +692,10 @@ void main() {
     await tester.pumpWidget(const HagzyApp());
     await tester.pumpAndSettle();
 
+    // Navigate to Explore tab
+    await tester.tap(find.text('Explore').last);
+    await tester.pumpAndSettle();
+
     // 1. "Book Again" carousel is visible on Explore because there is an active booking
     expect(find.text('Book Again'), findsOneWidget);
     expect(find.text('Your favorite regular spots'), findsOneWidget);
@@ -779,6 +821,8 @@ void main() {
       'customer can auto-assign area via GPS in modal and from area bar',
       (tester) async {
     await tester.pumpWidget(const HagzyApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Explore').last);
     await tester.pumpAndSettle();
 
     // 1. Open area selection modal by tapping Change
@@ -1073,6 +1117,10 @@ void main() {
     });
 
     await tester.pumpWidget(const HagzyApp());
+    await tester.pumpAndSettle();
+
+    // Navigate to Explore tab
+    await tester.tap(find.text('Explore').last);
     await tester.pumpAndSettle();
 
     // Verify Book Again is shown

@@ -548,6 +548,9 @@ class _HagzyInteractiveSurfaceState extends State<HagzyInteractiveSurface> {
 ///
 /// Glides an active capsule physically across equal-width items in
 /// both LTR and Arabic RTL layouts (`AnimatedPositionedDirectional`).
+/// When [livePosition] emits a non-null fractional index (e.g. during an
+/// interactive horizontal tab swipe), the capsule tracks the user's finger 1:1
+/// with zero lag and snaps cleanly on release.
 class HagzySlidingSelector extends StatelessWidget {
   const HagzySlidingSelector({
     super.key,
@@ -560,6 +563,7 @@ class HagzySlidingSelector extends StatelessWidget {
     this.trackDecoration,
     this.duration = const Duration(milliseconds: 240),
     this.curve = HagzyMotion.curveDialogEnter,
+    this.livePosition,
   });
 
   final int itemCount;
@@ -572,6 +576,7 @@ class HagzySlidingSelector extends StatelessWidget {
   final BoxDecoration? trackDecoration;
   final Duration duration;
   final Curve curve;
+  final ValueListenable<double?>? livePosition;
 
   @override
   Widget build(BuildContext context) {
@@ -587,20 +592,41 @@ class HagzySlidingSelector extends StatelessWidget {
         builder: (context, constraints) {
           final slotWidth = constraints.maxWidth / safeCount;
           final effectiveDuration = reduced ? Duration.zero : duration;
+          final indicatorBox = IgnorePointer(
+            child: DecoratedBox(decoration: indicatorDecoration),
+          );
 
-          return Stack(
-            children: [
-              AnimatedPositionedDirectional(
-                duration: effectiveDuration,
-                curve: curve,
-                start: slotWidth * safeIndex,
+          Widget buildIndicator(double? live) {
+            if (live != null && !reduced) {
+              final clamped = live.clamp(0.0, (safeCount - 1).toDouble());
+              return PositionedDirectional(
+                start: slotWidth * clamped,
                 top: 0,
                 bottom: 0,
                 width: slotWidth,
-                child: IgnorePointer(
-                  child: DecoratedBox(decoration: indicatorDecoration),
-                ),
-              ),
+                child: indicatorBox,
+              );
+            }
+            return AnimatedPositionedDirectional(
+              duration: effectiveDuration,
+              curve: curve,
+              start: slotWidth * safeIndex,
+              top: 0,
+              bottom: 0,
+              width: slotWidth,
+              child: indicatorBox,
+            );
+          }
+
+          return Stack(
+            children: [
+              if (livePosition != null)
+                ValueListenableBuilder<double?>(
+                  valueListenable: livePosition!,
+                  builder: (context, live, _) => buildIndicator(live),
+                )
+              else
+                buildIndicator(null),
               Row(
                 crossAxisAlignment: height != null
                     ? CrossAxisAlignment.stretch
@@ -617,6 +643,260 @@ class HagzySlidingSelector extends StatelessWidget {
         },
       ),
     );
+  }
+}
+
+/// Platform-tuned page physics for horizontal tab swiping.
+///
+/// Combines native edge feel (rubber-band bounce on iOS/macOS, clean clamping
+/// on Android) with a critically damped spring and a slightly firmer fling
+/// velocity threshold so accidental diagonal nudges during vertical scrolling
+/// settle cleanly back to the current tab.
+class HagzyTabPageScrollPhysics extends PageScrollPhysics {
+  const HagzyTabPageScrollPhysics({super.parent});
+
+  @override
+  HagzyTabPageScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return HagzyTabPageScrollPhysics(parent: buildParent(ancestor));
+  }
+
+  @override
+  SpringDescription get spring => const SpringDescription(
+        mass: 1.0,
+        stiffness: 360.0,
+        damping: 32.0,
+      );
+
+  @override
+  double get minFlingVelocity => 420.0;
+}
+
+/// Native-feeling swipeable tab container synchronized with bottom/top nav.
+///
+/// Features:
+/// - Preserves each visited tab's full state (scroll position, filters, inputs)
+///   via [AutomaticKeepAliveClientMixin].
+/// - Respects LTR (English) and RTL (Arabic) swipe direction automatically.
+/// - Emits live fractional page position to [livePositionNotifier] during
+///   interactive drags so the bottom dock indicator tracks the finger 1:1.
+/// - Suppresses intermediate `onPageChanged` callbacks and duplicate haptics
+///   when jumping across non-adjacent tabs via bottom-bar taps.
+/// - Applies a subtle depth scale & opacity polish during swipes (disabled
+///   automatically under reduced motion and widget tests).
+/// - Dismisses active soft keyboards on horizontal swipe start.
+class HagzySwipeTabView extends StatefulWidget {
+  const HagzySwipeTabView({
+    super.key,
+    required this.selectedIndex,
+    required this.children,
+    required this.onPageChanged,
+    this.swipeEnabled = true,
+    this.livePositionNotifier,
+    this.dismissKeyboardOnSwipe = true,
+  });
+
+  final int selectedIndex;
+  final List<Widget> children;
+  final ValueChanged<int> onPageChanged;
+  final bool swipeEnabled;
+  final ValueNotifier<double?>? livePositionNotifier;
+  final bool dismissKeyboardOnSwipe;
+
+  @override
+  State<HagzySwipeTabView> createState() => _HagzySwipeTabViewState();
+}
+
+class _HagzySwipeTabViewState extends State<HagzySwipeTabView> {
+  late PageController _controller;
+  int? _programmaticTarget;
+  bool _userDragging = false;
+
+  int get _maxIndex => math.max(0, widget.children.length - 1);
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = PageController(
+      initialPage: widget.selectedIndex.clamp(0, _maxIndex),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant HagzySwipeTabView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final target = widget.selectedIndex.clamp(0, _maxIndex);
+    if (target != oldWidget.selectedIndex) {
+      if (!_controller.hasClients || !_controller.position.haveDimensions) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_controller.hasClients) return;
+          final resolved = widget.selectedIndex.clamp(0, _maxIndex);
+          _programmaticTarget = resolved;
+          _controller.jumpToPage(resolved);
+          _programmaticTarget = null;
+        });
+        return;
+      }
+      final current =
+          (_controller.page ?? _controller.initialPage.toDouble()).round();
+      if (current != target) {
+        widget.livePositionNotifier?.value = null;
+        if (HagzyMotion.reduced(context)) {
+          _programmaticTarget = target;
+          _controller.jumpToPage(target);
+          _programmaticTarget = null;
+        } else {
+          _programmaticTarget = target;
+          final distance = (target - current).abs();
+          final duration = distance <= 1
+              ? const Duration(milliseconds: 280)
+              : const Duration(milliseconds: 320);
+          _controller
+              .animateToPage(
+                target,
+                duration: duration,
+                curve: HagzyMotion.curveRelease,
+              )
+              .whenComplete(() {
+            if (mounted && _programmaticTarget == target) {
+              _programmaticTarget = null;
+            }
+          });
+        }
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.livePositionNotifier?.value != null) {
+      widget.livePositionNotifier!.value = null;
+    }
+    _controller.dispose();
+    super.dispose();
+  }
+
+  ScrollPhysics _resolvePhysics() {
+    if (!widget.swipeEnabled || widget.children.length <= 1) {
+      return const NeverScrollableScrollPhysics();
+    }
+    final isApple = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.macOS);
+    return HagzyTabPageScrollPhysics(
+      parent: isApple
+          ? const BouncingScrollPhysics()
+          : const ClampingScrollPhysics(),
+    );
+  }
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    // Only track our own PageView notifications, never nested scrollables.
+    if (notification.depth != 0) return false;
+
+    if (notification is ScrollStartNotification) {
+      if (notification.dragDetails != null) {
+        _userDragging = true;
+        _programmaticTarget = null;
+        if (widget.dismissKeyboardOnSwipe) {
+          FocusManager.instance.primaryFocus?.unfocus();
+        }
+      }
+    } else if (notification is ScrollUpdateNotification) {
+      if (_userDragging &&
+          _controller.hasClients &&
+          _controller.position.haveDimensions) {
+        final page = _controller.page;
+        if (page != null) {
+          widget.livePositionNotifier?.value =
+              page.clamp(0.0, _maxIndex.toDouble());
+        }
+      }
+    } else if (notification is ScrollEndNotification) {
+      if (_userDragging) {
+        _userDragging = false;
+        widget.livePositionNotifier?.value = null;
+      }
+      _programmaticTarget = null;
+    }
+    return false;
+  }
+
+  void _handlePageChanged(int index) {
+    if (_programmaticTarget != null) {
+      if (index == _programmaticTarget) {
+        _programmaticTarget = null;
+      }
+      return;
+    }
+    if (index != widget.selectedIndex) {
+      HagzyHaptics.selection();
+      widget.onPageChanged(index);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = HagzyMotion.reduced(context);
+    return NotificationListener<ScrollNotification>(
+      onNotification: _handleScrollNotification,
+      child: PageView.builder(
+        controller: _controller,
+        physics: _resolvePhysics(),
+        allowImplicitScrolling: false,
+        itemCount: widget.children.length,
+        onPageChanged: _handlePageChanged,
+        itemBuilder: (context, index) {
+          final pageChild = _KeepAliveTabPage(
+            key: ValueKey<String>('hagzy_tab_page_$index'),
+            child: widget.children[index],
+          );
+          if (reduced) return pageChild;
+          return AnimatedBuilder(
+            animation: _controller,
+            child: pageChild,
+            builder: (context, child) {
+              double page = widget.selectedIndex.toDouble();
+              if (_controller.hasClients &&
+                  _controller.position.haveDimensions) {
+                page = _controller.page ?? page;
+              }
+              final delta = (page - index).abs().clamp(0.0, 1.0);
+              if (delta < 0.001) return child!;
+              final scale = 1.0 - (0.015 * delta);
+              final opacity = 1.0 - (0.14 * delta);
+              return Opacity(
+                opacity: opacity,
+                child: Transform.scale(
+                  scale: scale,
+                  child: child,
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _KeepAliveTabPage extends StatefulWidget {
+  const _KeepAliveTabPage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveTabPage> createState() => _KeepAliveTabPageState();
+}
+
+class _KeepAliveTabPageState extends State<_KeepAliveTabPage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 
@@ -792,4 +1072,578 @@ class _SuccessSealPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SuccessSealPainter oldDelegate) =>
       oldDelegate.progress != progress;
+}
+
+/// Warm Alabaster / Elevated Stone shimmer placeholder for loading skeletons.
+///
+/// Renders a static warm block in widget tests or when Reduced Motion is active
+/// so `tester.pumpAndSettle()` never stalls.
+class HagzyShimmer extends StatefulWidget {
+  const HagzyShimmer({
+    super.key,
+    this.width,
+    this.height,
+    this.borderRadius = const BorderRadius.all(Radius.circular(10)),
+    this.child,
+  });
+
+  final double? width;
+  final double? height;
+  final BorderRadiusGeometry borderRadius;
+  final Widget? child;
+
+  @override
+  State<HagzyShimmer> createState() => _HagzyShimmerState();
+}
+
+class _HagzyShimmerState extends State<HagzyShimmer>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!isHagzyTestRuntime) {
+      _ctrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1400),
+      )..repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = kDarkMode.value;
+    final baseColor =
+        isDark ? const Color(0xFF262320) : const Color(0xFFEDE8DF);
+    final highlightColor =
+        isDark ? const Color(0xFF332E29) : const Color(0xFFF7F5F0);
+
+    final ctrl = _ctrl;
+    if (ctrl == null || HagzyMotion.reduced(context)) {
+      return Container(
+        width: widget.width,
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: baseColor,
+          borderRadius: widget.borderRadius,
+        ),
+        child: widget.child,
+      );
+    }
+
+    return AnimatedBuilder(
+      animation: ctrl,
+      builder: (context, child) {
+        final slide = -1.2 + ctrl.value * 2.4;
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            borderRadius: widget.borderRadius,
+            gradient: LinearGradient(
+              begin: Alignment(slide - 0.8, 0),
+              end: Alignment(slide + 0.8, 0),
+              colors: [baseColor, highlightColor, baseColor],
+            ),
+          ),
+          child: child,
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Skeleton loader card for initial venue / tonight-rail loading states.
+class HagzyVenueSkeletonCard extends StatelessWidget {
+  const HagzyVenueSkeletonCard({
+    super.key,
+    this.compact = false,
+  });
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: compact ? 228 : double.infinity,
+      padding: EdgeInsets.all(compact ? 12 : 14),
+      decoration: BoxDecoration(
+        color: kPanel,
+        borderRadius: BorderRadius.circular(HagzyTokens.radiusLarge),
+        border: Border.all(color: kBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          HagzyShimmer(
+            width: double.infinity,
+            height: compact ? 86 : 138,
+            borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
+          ),
+          const SizedBox(height: 12),
+          const HagzyShimmer(width: 150, height: 15),
+          const SizedBox(height: 8),
+          const HagzyShimmer(width: 105, height: 11),
+          if (!compact) ...[
+            const SizedBox(height: 12),
+            const Row(
+              children: [
+                HagzyShimmer(width: 68, height: 24),
+                SizedBox(width: 8),
+                HagzyShimmer(width: 82, height: 24),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Spring-pop favorite heart button (`1.0 -> 1.28 -> 1.0`, >= 44x44 target).
+class HagzySpringFavoriteButton extends StatefulWidget {
+  const HagzySpringFavoriteButton({
+    super.key,
+    required this.isFavorite,
+    required this.onPressed,
+    this.tooltip,
+    this.overlayStyle = false,
+    this.iconSize = 20,
+  });
+
+  final bool isFavorite;
+  final VoidCallback onPressed;
+  final String? tooltip;
+  final bool overlayStyle;
+  final double iconSize;
+
+  @override
+  State<HagzySpringFavoriteButton> createState() =>
+      _HagzySpringFavoriteButtonState();
+}
+
+class _HagzySpringFavoriteButtonState extends State<HagzySpringFavoriteButton>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+  late Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    );
+    _scale = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.0, end: 1.28)
+            .chain(CurveTween(curve: HagzyMotion.curveDialogEnter)),
+        weight: 45,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.28, end: 1.0)
+            .chain(CurveTween(curve: HagzyMotion.curveRelease)),
+        weight: 55,
+      ),
+    ]).animate(_ctrl!);
+  }
+
+  @override
+  void didUpdateWidget(covariant HagzySpringFavoriteButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isFavorite != oldWidget.isFavorite &&
+        !HagzyMotion.reduced(context)) {
+      _ctrl?.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.isFavorite;
+    final reduced = HagzyMotion.reduced(context);
+
+    final iconWidget = Icon(
+      active ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+      size: widget.iconSize,
+      color: active
+          ? (widget.overlayStyle ? Colors.white : kBrandAccent)
+          : (widget.overlayStyle ? Colors.white : kInk),
+    );
+
+    final animatedIcon = (reduced || _ctrl == null)
+        ? iconWidget
+        : ScaleTransition(scale: _scale, child: iconWidget);
+
+    return IconButton(
+      tooltip: widget.tooltip,
+      style: IconButton.styleFrom(
+        minimumSize: const Size(44, 44),
+        fixedSize: const Size(44, 44),
+        padding: EdgeInsets.zero,
+        backgroundColor: widget.overlayStyle
+            ? (active
+                ? kBrandAccent
+                : kObsidian.withValues(alpha: 0.62))
+            : (active ? kSurfaceTint : kSurfaceSubtle),
+        shape: const CircleBorder(),
+        side: widget.overlayStyle
+            ? null
+            : BorderSide(
+                color: active
+                    ? kBrandAccent.withValues(alpha: 0.38)
+                    : kBorder,
+              ),
+      ),
+      onPressed: () {
+        HagzyHaptics.selection();
+        widget.onPressed();
+      },
+      icon: animatedIcon,
+    );
+  }
+}
+
+/// Crisp path-trim animated checkmark badge for QR check-in and confirmations.
+class HagzyAnimatedCheckmark extends StatefulWidget {
+  const HagzyAnimatedCheckmark({
+    super.key,
+    this.size = 64,
+    this.color = Colors.white,
+    this.backgroundColor,
+    this.strokeWidth = 4.0,
+  });
+
+  final double size;
+  final Color color;
+  final Color? backgroundColor;
+  final double strokeWidth;
+
+  @override
+  State<HagzyAnimatedCheckmark> createState() => _HagzyAnimatedCheckmarkState();
+}
+
+class _HagzyAnimatedCheckmarkState extends State<HagzyAnimatedCheckmark>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!isHagzyTestRuntime) {
+      _ctrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 280),
+      )..forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = widget.backgroundColor ?? kSuccess;
+    final ctrl = _ctrl;
+    if (ctrl == null || HagzyMotion.reduced(context)) {
+      return SizedBox.square(
+        dimension: widget.size,
+        child: CustomPaint(
+          painter: _AnimatedCheckmarkPainter(
+            progress: 1.0,
+            color: widget.color,
+            backgroundColor: bg,
+            strokeWidth: widget.strokeWidth,
+          ),
+        ),
+      );
+    }
+
+    final curved = CurvedAnimation(
+      parent: ctrl,
+      curve: HagzyMotion.curveDialogEnter,
+    );
+    return AnimatedBuilder(
+      animation: curved,
+      builder: (context, _) => SizedBox.square(
+        dimension: widget.size,
+        child: CustomPaint(
+          painter: _AnimatedCheckmarkPainter(
+            progress: curved.value,
+            color: widget.color,
+            backgroundColor: bg,
+            strokeWidth: widget.strokeWidth,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AnimatedCheckmarkPainter extends CustomPainter {
+  const _AnimatedCheckmarkPainter({
+    required this.progress,
+    required this.color,
+    required this.backgroundColor,
+    required this.strokeWidth,
+  });
+
+  final double progress;
+  final Color color;
+  final Color backgroundColor;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2;
+    final bgScale = (progress * 1.4).clamp(0.0, 1.0);
+    canvas.drawCircle(
+      center,
+      radius * bgScale,
+      Paint()
+        ..isAntiAlias = true
+        ..color = backgroundColor,
+    );
+
+    final checkT = ((progress - 0.18) / 0.82).clamp(0.0, 1.0);
+    if (checkT <= 0.01) return;
+
+    final path = Path()
+      ..moveTo(size.width * 0.28, size.height * 0.52)
+      ..lineTo(size.width * 0.44, size.height * 0.67)
+      ..lineTo(size.width * 0.73, size.height * 0.35);
+
+    final paint = Paint()
+      ..isAntiAlias = true
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = color;
+
+    for (final metric in path.computeMetrics()) {
+      canvas.drawPath(metric.extractPath(0, metric.length * checkT), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AnimatedCheckmarkPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.color != color ||
+      oldDelegate.backgroundColor != backgroundColor;
+}
+
+/// Architectural viewfinder reticle with darkened scrim, corner brackets, and
+/// smooth Vermilion scan sweep (static in tests / reduced motion).
+class HagzyScannerReticle extends StatefulWidget {
+  const HagzyScannerReticle({
+    super.key,
+    this.reticleSize = 236,
+    this.accentColor,
+  });
+
+  final double reticleSize;
+  final Color? accentColor;
+
+  @override
+  State<HagzyScannerReticle> createState() => _HagzyScannerReticleState();
+}
+
+class _HagzyScannerReticleState extends State<HagzyScannerReticle>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!isHagzyTestRuntime) {
+      _ctrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1800),
+      )..repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.accentColor ?? kBrandAccent;
+    final ctrl = _ctrl;
+    if (ctrl == null || HagzyMotion.reduced(context)) {
+      return CustomPaint(
+        painter: _ScannerReticlePainter(
+          reticleSize: widget.reticleSize,
+          scanProgress: 0.5,
+          accentColor: accent,
+        ),
+        child: const SizedBox.expand(),
+      );
+    }
+    return AnimatedBuilder(
+      animation: ctrl,
+      builder: (context, _) => CustomPaint(
+        painter: _ScannerReticlePainter(
+          reticleSize: widget.reticleSize,
+          scanProgress: Curves.easeInOutSine.transform(ctrl.value),
+          accentColor: accent,
+        ),
+        child: const SizedBox.expand(),
+      ),
+    );
+  }
+}
+
+class _ScannerReticlePainter extends CustomPainter {
+  const _ScannerReticlePainter({
+    required this.reticleSize,
+    required this.scanProgress,
+    required this.accentColor,
+  });
+
+  final double reticleSize;
+  final double scanProgress;
+  final Color accentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final boxSide = math.min(reticleSize, math.min(size.width, size.height) - 48);
+    if (boxSide <= 40) return;
+
+    final rect = Rect.fromCenter(
+      center: Offset(size.width / 2, size.height / 2),
+      width: boxSide,
+      height: boxSide,
+    );
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(20));
+
+    final scrimPath = Path()
+      ..addRect(Offset.zero & size)
+      ..addRRect(rrect)
+      ..fillType = PathFillType.evenOdd;
+    canvas.drawPath(
+      scrimPath,
+      Paint()..color = const Color(0xFF121110).withValues(alpha: 0.62),
+    );
+
+    // Corner brackets
+    const bracketLen = 26.0;
+    const cornerR = 16.0;
+    final bracketPaint = Paint()
+      ..isAntiAlias = true
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5
+      ..strokeCap = StrokeCap.round
+      ..color = kPaperCream;
+
+    final path = Path()
+      // Top-left
+      ..moveTo(rect.left, rect.top + bracketLen)
+      ..lineTo(rect.left, rect.top + cornerR)
+      ..quadraticBezierTo(rect.left, rect.top, rect.left + cornerR, rect.top)
+      ..lineTo(rect.left + bracketLen, rect.top)
+      // Top-right
+      ..moveTo(rect.right - bracketLen, rect.top)
+      ..lineTo(rect.right - cornerR, rect.top)
+      ..quadraticBezierTo(rect.right, rect.top, rect.right, rect.top + cornerR)
+      ..lineTo(rect.right, rect.top + bracketLen)
+      // Bottom-right
+      ..moveTo(rect.right, rect.bottom - bracketLen)
+      ..lineTo(rect.right, rect.bottom - cornerR)
+      ..quadraticBezierTo(
+          rect.right, rect.bottom, rect.right - cornerR, rect.bottom)
+      ..lineTo(rect.right - bracketLen, rect.bottom)
+      // Bottom-left
+      ..moveTo(rect.left + bracketLen, rect.bottom)
+      ..lineTo(rect.left + cornerR, rect.bottom)
+      ..quadraticBezierTo(
+          rect.left, rect.bottom, rect.left, rect.bottom - cornerR)
+      ..lineTo(rect.left, rect.bottom - bracketLen);
+    canvas.drawPath(path, bracketPaint);
+
+    // Laser sweep line
+    final scanY = rect.top + 18 + (rect.height - 36) * scanProgress;
+    final lineRect = Rect.fromLTWH(rect.left + 14, scanY - 1.2, rect.width - 28, 2.4);
+    final laserPaint = Paint()
+      ..shader = LinearGradient(
+        colors: [
+          accentColor.withValues(alpha: 0.0),
+          accentColor,
+          accentColor.withValues(alpha: 0.0),
+        ],
+      ).createShader(lineRect);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(lineRect, const Radius.circular(2)),
+      laserPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ScannerReticlePainter oldDelegate) =>
+      oldDelegate.scanProgress != scanProgress ||
+      oldDelegate.reticleSize != reticleSize ||
+      oldDelegate.accentColor != accentColor;
+}
+
+/// Smooth directional/vertical switcher for filter results and content transitions.
+class HagzyTabSlideTransition extends StatelessWidget {
+  const HagzyTabSlideTransition({
+    super.key,
+    required this.contentKey,
+    required this.child,
+    this.duration = const Duration(milliseconds: 240),
+  });
+
+  final Object contentKey;
+  final Widget child;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = HagzyMotion.reduced(context);
+    if (reduced) {
+      return KeyedSubtree(key: ValueKey<Object>(contentKey), child: child);
+    }
+    return AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: HagzyMotion.curveDialogEnter,
+      switchOutCurve: HagzyMotion.curveDialogExit,
+      transitionBuilder: (widget, anim) {
+        final offset = Tween<Offset>(
+          begin: const Offset(0, 0.025),
+          end: Offset.zero,
+        ).animate(anim);
+        return FadeTransition(
+          opacity: anim,
+          child: SlideTransition(position: offset, child: widget),
+        );
+      },
+      child: KeyedSubtree(
+        key: ValueKey<Object>(contentKey),
+        child: child,
+      ),
+    );
+  }
 }

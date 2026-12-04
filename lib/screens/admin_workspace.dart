@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
 import '../theme/hagzy_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/partner_qr_scanner.dart';
 import '../core/models/models_v2.dart';
 import '../features/merchant_portal/merchant_portal.dart';
 
@@ -771,7 +772,7 @@ class _ManageTabState extends State<ManageTab> {
                             tooltip: 'Edit venue',
                             onPressed: () => widget.onEditVenue(venue),
                             icon: Icon(Icons.edit_outlined,
-                                color: kDarkMode.value ? kVolt : kObsidian),
+                                color: kDarkMode.value ? kBrandAccent : kObsidian),
                           ),
                           IconButton(
                             tooltip: 'Move to Trash',
@@ -843,7 +844,7 @@ class _ManageTabState extends State<ManageTab> {
                               'Vodafone Cash: ${venue.vodafoneCashNumber}',
                           ].join(' · '),
                           style: hagzyMonoStyle(
-                            color: kDarkMode.value ? kVolt : kObsidian,
+                            color: kDarkMode.value ? kBrandAccent : kObsidian,
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                           ),
@@ -970,11 +971,11 @@ class _ManageTabState extends State<ManageTab> {
           decoration: BoxDecoration(
             color: kObsidian,
             borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
-            border: Border.all(color: kVolt.withValues(alpha: 0.35)),
+            border: Border.all(color: kBrandAccent.withValues(alpha: 0.35)),
           ),
           child: Row(
             children: [
-              LivePulseDot(color: kVolt, size: 8),
+              LivePulseDot(color: kBrandAccent, size: 8),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -995,12 +996,12 @@ class _ManageTabState extends State<ManageTab> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.cloud_sync_rounded, size: 15, color: kVolt),
+                        Icon(Icons.cloud_sync_rounded, size: 15, color: kBrandAccent),
                         const SizedBox(width: 4),
                         Text(
                           'Sync Supabase',
                           style: TextStyle(
-                            color: kVolt,
+                            color: kBrandAccent,
                             fontWeight: FontWeight.w900,
                             fontSize: 12,
                           ),
@@ -1098,230 +1099,16 @@ class PosTab extends StatefulWidget {
 
 class _PosTabState extends State<PosTab> {
   String _filter = 'all'; // 'all', 'pending', 'confirmed'
+  final Set<String> _expandedVenueIds = {};
 
   Future<void> _openQrVerifyDialog() async {
-    final ctrl = TextEditingController();
-    Map<String, dynamic>? loaded;
-    String? errorMsg;
-    var loading = false;
-    var checkedInNow = false;
-    String? lastSig;
-
-    (String bookingId, String? sig) parseInput(String raw) {
-      final clean = raw.trim();
-      final uri = Uri.tryParse(clean);
-      if (uri != null && uri.queryParameters.containsKey('scanBooking')) {
-        return (
-          uri.queryParameters['scanBooking']!.trim(),
-          uri.queryParameters['sig']?.trim(),
-        );
-      }
-      return (clean, null);
-    }
-
-    Future<void> runLookup(StateSetter setDlgState) async {
-      final (bookingId, sig) = parseInput(ctrl.text);
-      if (bookingId.isEmpty) {
-        setDlgState(() => errorMsg = 'Enter a Booking ID or paste QR link.');
-        return;
-      }
-      setDlgState(() {
-        loading = true;
-        errorMsg = null;
-        lastSig = sig;
-      });
-      try {
-        Map<String, dynamic> details;
-        if (widget.onVerifyBookingQr != null) {
-          details = await widget.onVerifyBookingQr!(bookingId, sig);
-        } else {
-          final found =
-              widget.bookings.where((b) => b.id == bookingId).firstOrNull;
-          if (found == null) throw Exception('Booking not found locally.');
-          final paid = found.actualPaidAmount ??
-              (found.isConfirmed ? (found.dueNow ?? 0) : 0.0);
-          details = {
-            'signatureVerified': false,
-            'booking': found.toJson(),
-            'financialSummary': {
-              'totalPrice': found.price,
-              'paidAmount': paid,
-              'remainingDue': (found.price - paid).clamp(0.0, found.price),
-            },
-          };
-        }
-        setDlgState(() {
-          loaded = details;
-          loading = false;
-          final bJson = details['booking'] as Map<String, dynamic>?;
-          checkedInNow = bJson?['checkedIn'] == true ||
-              bJson?['status'] == 'checked_in';
-        });
-      } catch (e) {
-        setDlgState(() {
-          loading = false;
-          errorMsg = e.toString().replaceFirst('Exception: ', '');
-        });
-      }
-    }
-
-    await showHagzyAdaptiveModal<void>(
+    await showPartnerQrScanner(
       context: context,
-      maxWidth: 460,
-      builder: (ctx, isSheet) => StatefulBuilder(
-        builder: (ctx, setDlgState) {
-          final bJson = loaded?['booking'] as Map<String, dynamic>?;
-          final fin = loaded?['financialSummary'] as Map<String, dynamic>?;
-          final sigVerified = loaded?['signatureVerified'] == true;
-          return HagzyModalCard(
-            isSheet: isSheet,
-            maxWidth: 460,
-            icon: Icons.qr_code_scanner_rounded,
-            title: _t('Verify / Scan Booking QR', 'فحص وتأكيد كود الحجز QR'),
-            subtitle: _t(
-              'Paste the scanned QR link from your camera app or enter a Booking ID to verify entry & remaining balance:',
-              'الصق رابط الـ QR الممسوح من الكاميرا أو أدخل كود الحجز للتحقق وتسجيل الحضور:',
-            ),
-            onClose: () => Navigator.pop(ctx),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: ctrl,
-                  decoration: InputDecoration(
-                    labelText: _t('QR URL or Booking ID', 'رابط QR أو كود الحجز'),
-                    hintText: 'https://hagzy.shop/partner?scanBooking=...',
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.search_rounded),
-                      onPressed: loading ? null : () => runLookup(setDlgState),
-                    ),
-                  ),
-                  onSubmitted: (_) => runLookup(setDlgState),
-                ),
-                if (loading) ...[
-                  const SizedBox(height: 12),
-                  const LinearProgressIndicator(),
-                ],
-                if (errorMsg != null) ...[
-                  const SizedBox(height: 10),
-                  Text(errorMsg!,
-                      style: TextStyle(
-                          color: kError,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700)),
-                ],
-                if (bJson != null) ...[
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: kSurfaceSubtle,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: kBorder),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              sigVerified
-                                  ? Icons.verified_rounded
-                                  : Icons.confirmation_number_outlined,
-                              color: sigVerified ? kSuccess : kGold,
-                              size: 18,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              sigVerified
-                                  ? _t('Signed QR Verified ✓', 'كود QR موثق ومؤكد ✓')
-                                  : _t('Booking Details', 'تفاصيل الحجز'),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color: sigVerified ? kSuccess : kInk,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const Divider(height: 14),
-                        Text('${_t('Guest', 'العميل')}: ${bJson['customer'] ?? bJson['customerName'] ?? ''}'),
-                        if ((bJson['phone'] ?? '').toString().isNotEmpty)
-                          Text('${_t('Phone', 'الهاتف')}: ${bJson['phone']}'),
-                        Text('${_t('Venue/Unit', 'المكان / الوحدة')}: ${bJson['venueName'] ?? bJson['venueId']} · ${bJson['unitName'] ?? bJson['itemId'] ?? ''}'),
-                        Text('${_t('Status', 'الحالة')}: ${checkedInNow ? _t('CHECKED IN ✓', 'تم الحضور ✓') : bJson['status']}'),
-                        const SizedBox(height: 6),
-                        if (fin != null)
-                          Text(
-                            _t('Paid: ${fin['paidAmount']} EGP · Due at Venue: ${fin['remainingDue']} EGP', 'المدفوع: ${fin['paidAmount']} ج.م · المتبقي عند الحضور: ${fin['remainingDue']} ج.م'),
-                            style: TextStyle(
-                                fontWeight: FontWeight.w800, color: kInk),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            customActions: Row(
-              children: [
-                Expanded(
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      backgroundColor: kSurfaceSubtle,
-                      foregroundColor: kInk,
-                      minimumSize: const Size(0, 48),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    onPressed: () => Navigator.pop(ctx),
-                    child: Text(_t('Close', 'إغلاق')),
-                  ),
-                ),
-                if (bJson == null) ...[
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: loading ? null : () => runLookup(setDlgState),
-                      child: Text(_t('Lookup', 'بحث')),
-                    ),
-                  ),
-                ],
-                if (bJson != null && !checkedInNow && widget.onCheckInBooking != null) ...[
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: loading
-                          ? null
-                          : () async {
-                              final id = (bJson['id'] ?? '').toString();
-                              setDlgState(() => loading = true);
-                              try {
-                                await widget.onCheckInBooking!(id, lastSig);
-                                setDlgState(() {
-                                  loading = false;
-                                  checkedInNow = true;
-                                });
-                              } catch (e) {
-                                setDlgState(() {
-                                  loading = false;
-                                  errorMsg = e.toString().replaceFirst('Exception: ', '');
-                                });
-                              }
-                            },
-                      icon: const Icon(Icons.how_to_reg_rounded, size: 18),
-                      label: Text(_t('Check In Guest', 'تسجيل حضور العميل')),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
+      arabic: isArabicMode,
+      onVerifyBookingQr: widget.onVerifyBookingQr,
+      onCheckInBooking: widget.onCheckInBooking,
+      localBookings: widget.bookings,
     );
-    ctrl.dispose();
   }
 
   Future<void> _messageCustomer(Booking booking) async {
@@ -1472,25 +1259,58 @@ class _PosTabState extends State<PosTab> {
       children: [
         IntroCard(
           title: _t('POS timeline', 'جدول مواعيد الحجوزات'),
-          subtitle: _t('Confirmed bookings, QR check-in, and temporary unpaid holds.', 'الحجوزات المؤكدة، فحص كود الـ QR، والمواعيد المعلقة.'),
+          subtitle: _t(
+            'Confirmed bookings, QR check-in, and temporary unpaid holds.',
+            'الحجوزات المؤكدة، فحص كود الـ QR، والمواعيد المعلقة.',
+          ),
           icon: Icons.view_timeline_outlined,
-          action: Row(
-            mainAxisSize: MainAxisSize.min,
+          action: isWide
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: _openQrVerifyDialog,
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
+                      label: Text(_t('Scan QR Pass', 'فحص كود QR')),
+                    ),
+                    if (allActive.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        _t('${allActive.length} active',
+                            '${allActive.length} حجز نشط'),
+                        style: TextStyle(
+                            color: kGreen, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ],
+                )
+              : null,
+        ),
+        if (!isWide) ...[
+          const SizedBox(height: 10),
+          Row(
             children: [
               FilledButton.tonalIcon(
                 onPressed: _openQrVerifyDialog,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 40),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                ),
                 icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
                 label: Text(_t('Scan QR Pass', 'فحص كود QR')),
               ),
               if (allActive.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Text(_t('${allActive.length} active', '${allActive.length} حجز نشط'),
-                    style: TextStyle(
-                        color: kGreen, fontWeight: FontWeight.bold)),
+                const Spacer(),
+                Text(
+                  _t('${allActive.length} active',
+                      '${allActive.length} حجز نشط'),
+                  style: TextStyle(color: kGreen, fontWeight: FontWeight.bold),
+                ),
               ],
             ],
           ),
-        ),
+        ],
         if (unreadNotifs.isNotEmpty) ...[
           const SizedBox(height: 12),
           Builder(
@@ -1535,7 +1355,7 @@ class _PosTabState extends State<PosTab> {
                             style: TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 13,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                              color: kInk,
                             ),
                           ),
                           subtitle: Text(
@@ -1544,7 +1364,7 @@ class _PosTabState extends State<PosTab> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 11.5,
-                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF334155),
+                              color: kMuted,
                             ),
                           ),
                           trailing: widget.onMarkNotificationRead != null &&
@@ -1567,52 +1387,11 @@ class _PosTabState extends State<PosTab> {
             },
           ),
         ],
-        const SizedBox(height: 14),
-        if (widget.venues.isNotEmpty)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_t('Walk-in & Slot Blocker', 'حجز مباشر وتقفيل المواعيد'),
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  ...widget.venues.expand((venue) => venue.items.map(
-                        (item) => ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text('${venue.name} · ${item.name}'),
-                          subtitle: Text(item.kind),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton.outlined(
-                                tooltip: 'Block slot / تقفيل موعد',
-                                onPressed: () =>
-                                    _openBlockSlotDialog(venue, item),
-                                icon: const Icon(Icons.lock_clock_outlined,
-                                    size: 18, color: Color(0xFFD97706)),
-                              ),
-                              const SizedBox(width: 6),
-                              IconButton.filledTonal(
-                                tooltip: 'Add walk-in',
-                                onPressed: () => widget.onWalkIn(venue, item),
-                                icon: const Icon(Icons.person_add_alt_1),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )),
-                  if (widget.venues.every((venue) => venue.items.isEmpty))
-                    Text(_t('Add bookable spaces in Manage venues.', 'أضف ملاعب أو وحدات قابلة للحجز من إدارة الأماكن.')),
-                ],
-              ),
-            ),
-          ),
         if (allActive.isNotEmpty) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               CustomPill(
                 label: _t('All (${allActive.length})', 'الكل (${allActive.length})'),
@@ -1636,7 +1415,7 @@ class _PosTabState extends State<PosTab> {
             ],
           ),
         ],
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         if (active.isEmpty)
           EmptyCard(
             icon: Icons.event_note_outlined,
@@ -1930,6 +1709,198 @@ class _PosTabState extends State<PosTab> {
             ),
           );
         }),
+        if (widget.venues.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          SectionHeading(
+            key: const Key('pos_walkin_section'),
+            title: _t('Walk-in & Slot Blocker', 'حجز مباشر وتقفيل المواعيد'),
+            subtitle: _t(
+              'Tap a venue to add a walk-in or lock a slot',
+              'اضغط على المكان لإضافة حجز مباشر أو تقفيل موعد',
+            ),
+          ),
+          const SizedBox(height: 8),
+          ...widget.venues.map((venue) {
+            final isExpanded = _expandedVenueIds.contains(venue.id);
+            final spaceCountLabel = _t(
+              '${venue.items.length} ${venue.items.length == 1 ? 'space' : 'spaces'}',
+              '${venue.items.length} وحدات',
+            );
+            final expandedContent = isExpanded
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Divider(height: 1, color: kBorder),
+                      if (venue.items.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                          child: Text(
+                            _t(
+                              'Add bookable spaces in Manage venues.',
+                              'أضف ملاعب أو وحدات قابلة للحجز من إدارة الأماكن.',
+                            ),
+                            style: TextStyle(fontSize: 12, color: kMuted),
+                          ),
+                        )
+                      else
+                        ...venue.items.map(
+                          (item) => Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 6),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: kInk,
+                                        ),
+                                      ),
+                                      Text(
+                                        item.kind,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: kMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton.outlined(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Block slot / تقفيل موعد',
+                                  onPressed: () =>
+                                      _openBlockSlotDialog(venue, item),
+                                  icon: Icon(
+                                    Icons.lock_clock_outlined,
+                                    size: 17,
+                                    color: kWarning,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                IconButton.filledTonal(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Add walk-in',
+                                  onPressed: () =>
+                                      widget.onWalkIn(venue, item),
+                                  icon: const Icon(
+                                    Icons.person_add_alt_1,
+                                    size: 18,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  )
+                : const SizedBox.shrink();
+
+            return HagzySurfaceCard(
+              key: Key('pos_venue_tile_${venue.id}'),
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: EdgeInsets.zero,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  InkWell(
+                    key: Key('pos_venue_header_${venue.id}'),
+                    borderRadius:
+                        BorderRadius.circular(HagzyTokens.radiusLarge),
+                    onTap: () {
+                      setState(() {
+                        if (isExpanded) {
+                          _expandedVenueIds.remove(venue.id);
+                        } else {
+                          _expandedVenueIds.add(venue.id);
+                        }
+                      });
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: kSurfaceTint,
+                              borderRadius: BorderRadius.circular(
+                                  HagzyTokens.radiusSmall),
+                            ),
+                            child: Icon(
+                              venue.type.icon,
+                              size: 18,
+                              color: kBrandAccent,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  venue.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: kInk,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  spaceCountLabel,
+                                  style: TextStyle(
+                                    color: kMuted,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          AnimatedRotation(
+                            turns: isExpanded ? 0.5 : 0.0,
+                            duration: HagzyMotion.reduced(context)
+                                ? Duration.zero
+                                : HagzyMotion.durationMicro,
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 20,
+                              color: kMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (HagzyMotion.reduced(context))
+                    expandedContent
+                  else
+                    AnimatedSize(
+                      duration: HagzyMotion.durationSnappy,
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: expandedContent,
+                    ),
+                ],
+              ),
+            );
+          }),
+        ],
       ],
     );
   }
@@ -2978,16 +2949,16 @@ class _UsersCrmTabState extends State<UsersCrmTab> {
                                   if (confirmedCount > 0)
                                     _StatMiniChip(
                                       label: '$confirmedCount Confirmed',
-                                      color: const Color(0xFF059669),
+                                      color: kSuccess,
                                     ),
                                   if (pendingCount > 0)
                                     _StatMiniChip(
                                       label: '$pendingCount Pending',
-                                      color: const Color(0xFFD97706),
+                                      color: kWarning,
                                     ),
                                   _StatMiniChip(
                                     label: '${totalSpend.toStringAsFixed(0)} EGP Total',
-                                    color: const Color(0xFF2563EB),
+                                    color: kCobalt,
                                   ),
                                 ],
                               ),
@@ -3009,7 +2980,7 @@ class _UsersCrmTabState extends State<UsersCrmTab> {
                   Container(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
                     color: isDark
-                        ? const Color(0xFF0F172A).withValues(alpha: 0.5)
+                        ? kSurfaceSubtle
                         : kSurfaceTint.withValues(alpha: 0.45),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

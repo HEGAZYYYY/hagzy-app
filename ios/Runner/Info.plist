@@ -56,6 +56,8 @@
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Hagzy uses your location to show sports courts, salons, and venues near you on the map.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Hagzy Partner Portal uses your camera to scan customer booking QR check-in passes at the venue.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

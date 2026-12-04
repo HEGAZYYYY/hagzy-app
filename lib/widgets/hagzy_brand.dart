@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/hagzy_theme.dart';
@@ -40,6 +41,7 @@ class HagzyBrandSymbol extends StatelessWidget {
     this.wingLockProgress = 1.0,
     this.coreScale = 1.0,
     this.coreRotationRadians = 0.0,
+    this.pulseRingProgress = 0.0,
     this.sheenProgress = 0.0,
   });
 
@@ -55,6 +57,10 @@ class HagzyBrandSymbol extends StatelessWidget {
 
   /// Optional subtle orbital rotation (used by [HagzyBrandLoader]).
   final double coreRotationRadians;
+
+  /// `0.0..1.0` expansion progress for the optional concentric Vermilion
+  /// hairline pulse ring emitted during the opening lock beat.
+  final double pulseRingProgress;
 
   /// Unused legacy hook retained for API compatibility.
   final double sheenProgress;
@@ -72,6 +78,7 @@ class HagzyBrandSymbol extends StatelessWidget {
           archProgress: wingLockProgress,
           coreScale: coreScale,
           orbitalAngle: coreRotationRadians,
+          pulseRingProgress: pulseRingProgress,
         ),
       ),
     );
@@ -85,6 +92,7 @@ class _HagzyArenaSundialPainter extends CustomPainter {
     required this.archProgress,
     required this.coreScale,
     required this.orbitalAngle,
+    this.pulseRingProgress = 0.0,
   });
 
   final HagzyBrandVariant variant;
@@ -92,6 +100,7 @@ class _HagzyArenaSundialPainter extends CustomPainter {
   final double archProgress;
   final double coreScale;
   final double orbitalAngle;
+  final double pulseRingProgress;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -189,6 +198,22 @@ class _HagzyArenaSundialPainter extends CustomPainter {
 
     canvas.restore();
 
+    // 2b. Whisper-thin concentric Vermilion pulse ring (Beat 2)
+    final rp = pulseRingProgress.clamp(0.0, 1.0);
+    if (rp > 0.001 && rp < 0.999) {
+      final ringRadius = (22.0 + 50.0 * rp) * s; // 22 * s -> 72 * s
+      final ringAlpha = (0.36 * (1.0 - rp)).clamp(0.0, 0.36); // 0.36 -> 0.0
+      canvas.drawCircle(
+        Offset(128 * s, 128 * s),
+        ringRadius,
+        Paint()
+          ..isAntiAlias = true
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = sunColor.withValues(alpha: ringAlpha),
+      );
+    }
+
     // 3. Central Suspended Chrono-Sun Sphere
     final cs = coreScale.clamp(0.0, 1.35);
     if (cs > 0.01) {
@@ -208,7 +233,8 @@ class _HagzyArenaSundialPainter extends CustomPainter {
       oldDelegate.isDarkTheme != isDarkTheme ||
       oldDelegate.archProgress != archProgress ||
       oldDelegate.coreScale != coreScale ||
-      oldDelegate.orbitalAngle != orbitalAngle;
+      oldDelegate.orbitalAngle != orbitalAngle ||
+      oldDelegate.pulseRingProgress != pulseRingProgress;
 }
 
 /// Primary horizontal editorial lockup: Free-standing Arena-Sundial symbol +
@@ -443,20 +469,35 @@ class _HagzyBrandLoaderState extends State<HagzyBrandLoader>
   }
 }
 
-/// Editorial Archival Paper Brand Opening Reveal:
-/// Warm Sunlit Paper stage → dual Espresso Ink stadium arches sweep into
-/// lock along `PathMetrics` → International Vermilion sun-disc snaps into
-/// center → sculptural `HAGZY.` display wordmark + editorial rule wipe →
-/// crisp paper curtain lift into the live application.
+/// Minimalist Symbol-Only Brand Opening Reveal — "Precision Lock & Portal Dissolve":
+/// Adaptive Warm Alabaster / Warm Charcoal canvas → dual stadium arches sweep
+/// along `PathMetrics` while locking from `-14°` to `0°` → Vermilion core snaps
+/// in with a single crisp hairline pulse ring & light haptic tick → symbol scales
+/// gently forward (`1.0 → 1.08`) as the canvas dissolves into the live app.
 class HagzyBrandSplashOverlay extends StatefulWidget {
   const HagzyBrandSplashOverlay({
     super.key,
     required this.onDismiss,
-    required this.arabic,
+    this.arabic = false,
+    this.onExitProgress,
+    this.forceAnimateInTest = false,
   });
 
   final VoidCallback onDismiss;
+
+  /// Retained for API compatibility; the opening reveal is symbol-only.
   final bool arabic;
+
+  /// Reports Beat 3 portal-dissolve progress (`0.0 → 1.0` eased with
+  /// `Curves.easeInOutCubic` over controller `0.74 → 1.00`), snapping to
+  /// `1.0` on skip or reduced-motion instant dismiss.
+  final ValueChanged<double>? onExitProgress;
+
+  /// Test-only hook to exercise the full 980ms choreography inside widget
+  /// tests where `isHagzyTestRuntime` normally makes `HagzyMotion.reduced`
+  /// return `true`. Still respects `MediaQuery.disableAnimationsOf(context)`.
+  @visibleForTesting
+  final bool forceAnimateInTest;
 
   @override
   State<HagzyBrandSplashOverlay> createState() =>
@@ -465,147 +506,151 @@ class HagzyBrandSplashOverlay extends StatefulWidget {
 
 class _HagzyBrandSplashOverlayState extends State<HagzyBrandSplashOverlay>
     with SingleTickerProviderStateMixin {
+  static const double _initialArchRotationRadians = -0.244;
+
   late final AnimationController _ctrl;
-  late final Animation<double> _archSweep;
-  late final Animation<double> _sunDrop;
-  late final Animation<double> _ruleExpand;
-  late final Animation<double> _wordmarkOpacity;
-  late final Animation<double> _wordmarkSlide;
-  late final Animation<double> _exitOpacity;
+  late final CurvedAnimation _archBeat;
+  late final Animation<double> _archRotation;
+  late final CurvedAnimation _coreScale;
+  late final CurvedAnimation _pulseRing;
+  late final CurvedAnimation _exitProgress;
+
+  bool _started = false;
+  bool _reduced = false;
+  bool _dismissScheduled = false;
+  bool _dismissed = false;
+  bool _hapticFired = false;
+  double _lastReportedExitProgress = 0.0;
 
   @override
   void initState() {
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1350),
+      duration: const Duration(milliseconds: 980),
     );
 
-    _archSweep = CurvedAnimation(
+    _archBeat = CurvedAnimation(
       parent: _ctrl,
-      curve: const Interval(0.04, 0.46, curve: Curves.easeInOutCubic),
+      curve: const Interval(0.00, 0.48, curve: Curves.easeOutQuart),
     );
-    _sunDrop = CurvedAnimation(
+    _archRotation = Tween<double>(
+      begin: _initialArchRotationRadians,
+      end: 0.0,
+    ).animate(_archBeat);
+    _coreScale = CurvedAnimation(
       parent: _ctrl,
-      curve: const Interval(0.32, 0.58, curve: Curves.easeOutBack),
+      curve: const Interval(0.34, 0.66, curve: Curves.easeOutBack),
     );
-    _ruleExpand = CurvedAnimation(
+    _pulseRing = CurvedAnimation(
       parent: _ctrl,
-      curve: const Interval(0.40, 0.68, curve: Curves.easeOutQuart),
+      curve: const Interval(0.40, 0.72, curve: Curves.easeOutCubic),
     );
-    _wordmarkOpacity = CurvedAnimation(
+    _exitProgress = CurvedAnimation(
       parent: _ctrl,
-      curve: const Interval(0.38, 0.64, curve: Curves.easeOut),
-    );
-    _wordmarkSlide = Tween<double>(begin: 16.0, end: 0.0).animate(
-      CurvedAnimation(
-        parent: _ctrl,
-        curve: const Interval(0.38, 0.66, curve: Curves.easeOutCubic),
-      ),
-    );
-    _exitOpacity = Tween<double>(begin: 1.0, end: 0.0).animate(
-      CurvedAnimation(
-        parent: _ctrl,
-        curve: const Interval(0.86, 1.0, curve: Curves.easeInOutCubic),
-      ),
+      curve: const Interval(0.74, 1.00, curve: Curves.easeInOutCubic),
     );
 
-    _ctrl.forward().then((_) {
-      if (mounted) widget.onDismiss();
-    });
+    _ctrl.addListener(_onTick);
+    _ctrl.addStatusListener(_onStatusChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = widget.forceAnimateInTest
+        ? MediaQuery.disableAnimationsOf(context)
+        : HagzyMotion.reduced(context);
+    if (reduced) {
+      _reduced = true;
+      if (!_dismissScheduled && !_dismissed) {
+        _dismissScheduled = true;
+        _ctrl.stop();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _handleDismiss();
+        });
+      }
+      return;
+    }
+    if (!_started) {
+      _started = true;
+      _ctrl.forward();
+    }
+  }
+
+  void _onTick() {
+    if (!_hapticFired && _ctrl.value >= 0.42) {
+      _hapticFired = true;
+      if (!kIsWeb && !isHagzyTestRuntime) {
+        HagzyHaptics.light();
+      }
+    }
+    final exit = _exitProgress.value.clamp(0.0, 1.0);
+    if (exit != _lastReportedExitProgress) {
+      _lastReportedExitProgress = exit;
+      widget.onExitProgress?.call(exit);
+    }
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _handleDismiss();
+    }
+  }
+
+  void _handleDismiss() {
+    if (_dismissed || !mounted) return;
+    _dismissed = true;
+    _ctrl.stop();
+    if (_lastReportedExitProgress != 1.0) {
+      _lastReportedExitProgress = 1.0;
+      widget.onExitProgress?.call(1.0);
+    }
+    widget.onDismiss();
   }
 
   @override
   void dispose() {
+    _ctrl.removeListener(_onTick);
+    _ctrl.removeStatusListener(_onStatusChanged);
+    _archBeat.dispose();
+    _coreScale.dispose();
+    _pulseRing.dispose();
+    _exitProgress.dispose();
     _ctrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = kDarkMode.value;
+    final isDark =
+        Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
     final bg = isDark ? const Color(0xFF121110) : kPaperLight;
-    final ink = isDark ? const Color(0xFFF5F2EB) : kObsidian;
 
     return GestureDetector(
-      onTap: widget.onDismiss,
+      onTap: _handleDismiss,
       behavior: HitTestBehavior.opaque,
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (context, _) {
-          final slogan = widget.arabic
-              ? 'ملاعب · صالونات · مساحات ترفيه في مصر'
-              : 'Courts, salons & spaces across Egypt';
+          final exitT = _reduced ? 0.0 : _exitProgress.value.clamp(0.0, 1.0);
+          final overlayOpacity = (1.0 - exitT).clamp(0.0, 1.0);
+          final symbolScale = 1.0 + 0.08 * exitT;
           return Opacity(
-            opacity: _exitOpacity.value.clamp(0.0, 1.0),
+            opacity: overlayOpacity,
             child: Material(
               color: bg,
               child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    HagzyBrandSymbol(
-                      size: 82,
-                      variant: HagzyBrandVariant.obsidian,
-                      wingLockProgress: _archSweep.value,
-                      coreScale: _sunDrop.value,
-                    ),
-                    const SizedBox(height: 20),
-                    Opacity(
-                      opacity: _wordmarkOpacity.value.clamp(0.0, 1.0),
-                      child: Transform.translate(
-                        offset: Offset(0, _wordmarkSlide.value),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              widget.arabic ? 'حجزي' : 'Hagzy',
-                              style: hagzyDisplayStyle(
-                                arabic: widget.arabic,
-                                color: ink,
-                                fontSize: widget.arabic ? 34 : 34,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: widget.arabic ? 0 : -0.6,
-                              ),
-                            ),
-                            const Text(
-                              '.',
-                              style: TextStyle(
-                                color: kVermilion,
-                                fontSize: 36,
-                                fontWeight: FontWeight.w900,
-                                height: 0.9,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Container(
-                      width: 120 * _ruleExpand.value.clamp(0.0, 1.0),
-                      height: 1.5,
-                      decoration: BoxDecoration(
-                        color: kBorder,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Opacity(
-                      opacity: _wordmarkOpacity.value.clamp(0.0, 1.0),
-                      child: Text(
-                        slogan,
-                        style: hagzyTextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: kMuted,
-                          arabic: widget.arabic,
-                        ),
-                      ),
-                    ),
-                  ],
+                child: Transform.scale(
+                  scale: symbolScale,
+                  child: HagzyBrandSymbol(
+                    size: 96,
+                    variant: HagzyBrandVariant.obsidian,
+                    wingLockProgress: _reduced ? 1.0 : _archBeat.value,
+                    coreScale: _reduced ? 1.0 : _coreScale.value,
+                    coreRotationRadians: _reduced ? 0.0 : _archRotation.value,
+                    pulseRingProgress: _reduced ? 0.0 : _pulseRing.value,
+                  ),
                 ),
               ),
             ),

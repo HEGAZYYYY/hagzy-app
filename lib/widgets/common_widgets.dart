@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../theme/hagzy_theme.dart';
@@ -193,8 +194,6 @@ class SectionHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark =
-        Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
     final arabic = isArabicMode;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -210,7 +209,7 @@ class SectionHeading extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                   letterSpacing: arabic ? 0 : -0.4,
                   height: arabic ? 1.3 : 1.2,
-                  color: isDark ? const Color(0xFFF8FAFC) : kInk,
+                  color: kInk,
                 ),
               ),
               if (subtitle.isNotEmpty) ...[
@@ -218,7 +217,7 @@ class SectionHeading extends StatelessWidget {
                 Text(
                   subtitle,
                   style: TextStyle(
-                    color: isDark ? const Color(0xFF94A3B8) : kMuted,
+                    color: kMuted,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w500,
                   ),
@@ -607,6 +606,7 @@ class FloatingDock extends StatelessWidget {
     required this.arabic,
     required this.onDestinationSelected,
     this.badgeCount = 0,
+    this.livePosition,
   });
 
   final int selectedIndex;
@@ -616,11 +616,15 @@ class FloatingDock extends StatelessWidget {
   final bool arabic;
   final ValueChanged<int> onDestinationSelected;
   final int badgeCount;
+  final ValueListenable<double?>? livePosition;
 
   @override
   Widget build(BuildContext context) {
+    final screenW = MediaQuery.sizeOf(context).width;
+    final reduced = HagzyMotion.reduced(context);
     final items = customerMode
         ? const [
+            (Icons.home_rounded, 'Home'),
             (Icons.explore_rounded, 'Explore'),
             (Icons.calendar_month_rounded, 'Bookings'),
             (Icons.person_rounded, 'Profile'),
@@ -643,6 +647,7 @@ class FloatingDock extends StatelessWidget {
         .map((item) => (
               item.$1,
               switch (item.$2) {
+                'Home' => localized(arabic, 'Home', 'الرئيسية'),
                 'Explore' => localized(arabic, 'Explore', 'استكشف'),
                 'Bookings' => localized(arabic, 'Bookings', 'حجوزاتي'),
                 'Profile' => localized(arabic, 'Profile', 'حسابي'),
@@ -660,7 +665,12 @@ class FloatingDock extends StatelessWidget {
             ))
         .toList();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      padding: EdgeInsets.fromLTRB(
+        screenW < 380 ? 10 : 16,
+        4,
+        screenW < 380 ? 10 : 16,
+        10,
+      ),
       child: SafeArea(
         top: false,
         child: Align(
@@ -673,6 +683,7 @@ class FloatingDock extends StatelessWidget {
               padding: const EdgeInsets.all(5),
               itemCount: localizedItems.length,
               selectedIndex: selectedIndex,
+              livePosition: livePosition,
               trackDecoration: BoxDecoration(
                 color: kPanel,
                 borderRadius: BorderRadius.circular(HagzyTokens.radiusXLarge),
@@ -682,10 +693,14 @@ class FloatingDock extends StatelessWidget {
               indicatorDecoration: BoxDecoration(
                 color: kSurfaceTint,
                 borderRadius: BorderRadius.circular(HagzyTokens.radiusLarge - 1),
+                border: Border.all(
+                  color: kBrandAccent.withValues(alpha: 0.22),
+                  width: 1.0,
+                ),
               ),
               itemBuilder: (context, index, selected) {
                 final badgeTabIndex =
-                    customerMode ? 1 : (previewMode ? 2 : 0);
+                    customerMode ? 2 : (previewMode ? 2 : 0);
                 final showBadge = index == badgeTabIndex && badgeCount > 0;
                 return Semantics(
                   selected: selected,
@@ -697,7 +712,7 @@ class FloatingDock extends StatelessWidget {
                     onTap: () => onDestinationSelected(index),
                     child: Center(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -705,10 +720,17 @@ class FloatingDock extends StatelessWidget {
                             Stack(
                               clipBehavior: Clip.none,
                               children: [
-                                Icon(
-                                  localizedItems[index].$1,
-                                  size: 20,
-                                  color: selected ? kBrandAccent : kMuted,
+                                AnimatedScale(
+                                  scale: selected && !reduced ? 1.08 : 1.0,
+                                  duration: reduced
+                                      ? Duration.zero
+                                      : HagzyMotion.durationMicro,
+                                  curve: HagzyMotion.curveDialogEnter,
+                                  child: Icon(
+                                    localizedItems[index].$1,
+                                    size: 20,
+                                    color: selected ? kBrandAccent : kMuted,
+                                  ),
                                 ),
                                 if (showBadge)
                                   PositionedDirectional(
@@ -888,7 +910,7 @@ class PaymentMethodTile extends StatelessWidget {
     if (accentColor != null) return accentColor!;
     final lower = title.toLowerCase();
     if (lower.contains('wallet') || lower.contains('محفظ')) {
-      return kDarkMode.value ? kVolt : kObsidian;
+      return kDarkMode.value ? kBrandAccent : kObsidian;
     }
     if (lower.contains('instapay') || lower.contains('إنستاباي')) {
       return const Color(0xFF6B21A8);
@@ -906,8 +928,8 @@ class PaymentMethodTile extends StatelessWidget {
     final v = c.toARGB32();
     if (v == 0xFF171614 ||
         v == 0xFF0B0C0E ||
-        v == 0xFF059669 ||
-        v == 0xFF047857) {
+        v == 0xFF1D6F48 ||
+        v == 0xFF165B3A) {
       return kVermilionBright;
     }
     if (v == 0xFF6366F1 || v == 0xFF6B21A8 || v == 0xFF8B5CF6) {
@@ -1271,7 +1293,7 @@ class IconBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark =
         Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
-    final resolved = color ?? (isDark ? kVolt : kObsidian);
+    final resolved = color ?? (isDark ? kBrandAccent : kObsidian);
     return Container(
       width: 44,
       height: 44,
@@ -1312,22 +1334,25 @@ class HagzyLogoMark extends StatelessWidget {
   }
 }
 
-/// Editorial kinetic opening splash animation — delegates to [HagzyBrandSplashOverlay].
+/// Symbol-only opening splash animation — delegates to [HagzyBrandSplashOverlay].
 class HagzySplashOverlay extends StatelessWidget {
   const HagzySplashOverlay({
     super.key,
     required this.onDismiss,
-    required this.arabic,
+    this.arabic = false,
+    this.onExitProgress,
   });
 
   final VoidCallback onDismiss;
   final bool arabic;
+  final ValueChanged<double>? onExitProgress;
 
   @override
   Widget build(BuildContext context) {
     return HagzyBrandSplashOverlay(
       onDismiss: onDismiss,
       arabic: arabic,
+      onExitProgress: onExitProgress,
     );
   }
 }

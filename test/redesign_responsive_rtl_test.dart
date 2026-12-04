@@ -41,6 +41,7 @@ void main() {
 
     // Desktop customer app shows top nav tabs and omits mobile bottom dock
     expect(find.byType(FloatingDock), findsNothing);
+    expect(find.text('Home'), findsOneWidget);
     expect(find.text('Explore'), findsOneWidget);
     expect(find.text('Bookings'), findsOneWidget);
     expect(find.text('Profile'), findsOneWidget);

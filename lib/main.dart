@@ -13,12 +13,14 @@ import 'models/models.dart';
 import 'screens/admin_workspace.dart';
 import 'screens/smooth_venue_editor.dart';
 import 'screens/book_tab.dart';
+import 'screens/home_tab.dart';
 import 'screens/login_screen.dart';
 import 'screens/my_bookings_tab.dart';
 import 'screens/profile_tab.dart';
 import 'screens/unified_payment_screen.dart';
 import 'theme/hagzy_theme.dart';
 import 'widgets/common_widgets.dart';
+import 'widgets/partner_qr_scanner.dart';
 import 'services/social_auth_service.dart';
 import 'services/supabase_config.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -268,12 +270,18 @@ class _HagzyHomeState extends State<HagzyHome> {
   String _mode = 'landing';
   bool _browsingAsGuest = false;
   int _tab = 0;
+  final ValueNotifier<double?> _tabSwipeProgress = ValueNotifier<double?>(null);
+  final ValueNotifier<List<Booking>> _liveBookingsNotifier =
+      ValueNotifier<List<Booking>>([]);
+  bool _mapViewActive = false;
+  VenueType? _exploreCategory;
+  bool _exploreOpenMap = false;
+  int _exploreSearchNonce = 0;
+  int _exploreNavNonce = 0;
   String? _targetVenueId;
   String _language = 'EN';
-  bool _showSplash = !WidgetsBinding.instance.runtimeType
-      .toString()
-      .toLowerCase()
-      .contains('test');
+  bool _showSplash = !isHagzyTestRuntime;
+  final ValueNotifier<double> _splashExitProgress = ValueNotifier<double>(0.0);
 
   @override
   void initState() {
@@ -306,9 +314,12 @@ class _HagzyHomeState extends State<HagzyHome> {
     _mode = widget.initialMode ?? (widget.adminMode ? 'adminLogin' : 'customer');
     if (_targetVenueId != null &&
         _targetVenueId!.isNotEmpty &&
-        !widget.adminMode &&
-        !_customerSignedIn) {
-      _browsingAsGuest = true;
+        !widget.adminMode) {
+      _tab = 1;
+      _exploreNavNonce = 1;
+      if (!_customerSignedIn) {
+        _browsingAsGuest = true;
+      }
     }
     if (isReviewerModeAllowed && kDemoLogin) {
       _customerSignedIn = true;
@@ -464,16 +475,19 @@ class _HagzyHomeState extends State<HagzyHome> {
       ..._archivedVenues.map((v) => v.id),
       ..._deletedVenueIds,
     };
-    final parsed = rawVenues
+    // The live backend catalog is the single source of truth across web and
+    // mobile. Never re-inject local demo seed venues on top of a live API
+    // response, otherwise venues deleted on the backend reappear on devices
+    // without local SharedPreferences delete history.
+    return rawVenues
         .whereType<Map>()
         .map((v) => Venue.fromJson(Map<String, dynamic>.from(v)))
-        .where((v) => !trashedOrDeletedIds.contains(v.id))
+        .where((v) =>
+            v.id != 'nader-el-khawaga-kafr-el-sheikh' &&
+            !v.name.toLowerCase().contains('nader el khawaga') &&
+            !v.name.contains('نادر الخواجة') &&
+            !trashedOrDeletedIds.contains(v.id))
         .toList();
-    if (_isTestRuntime && !kSeedNaderSalon) {
-      return parsed;
-    }
-    final seeded = await _loadSeedVenues(parsed);
-    return seeded.where((v) => !trashedOrDeletedIds.contains(v.id)).toList();
   }
 
   Future<List<Venue>> _loadSeedVenues(List<Venue> venues) async {
@@ -662,10 +676,12 @@ class _HagzyHomeState extends State<HagzyHome> {
           .toString()
           .toLowerCase()
           .contains('test');
+      var loadedFromRemote = false;
       if (_api.isConfigured && !isTest) {
         try {
           final remoteVenues = await _api.venues();
           _venues = await _mergeWithSeedVenues(remoteVenues);
+          loadedFromRemote = true;
           _isOffline = false;
           _apiError = null;
         } catch (error) {
@@ -675,7 +691,9 @@ class _HagzyHomeState extends State<HagzyHome> {
           _apiError = friendlyError(error, arabic: _language == 'AR');
         }
       }
-      _venues = await _loadSeedVenues(_venues);
+      if (!loadedFromRemote) {
+        _venues = await _loadSeedVenues(_venues);
+      }
       _venues = _venues
           .where((v) =>
               v.id != 'nader-el-khawaga-kafr-el-sheikh' &&
@@ -736,6 +754,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         unawaited(_syncAccountData());
       }
       if (mounted) setState(() {});
+      _syncBookingsNotifier();
     } catch (error) {
       _prefsLoaded = true;
       if (mounted) {
@@ -768,7 +787,43 @@ class _HagzyHomeState extends State<HagzyHome> {
     _partnerCityController.dispose();
     _partnerAddressController.dispose();
     _partnerNotesController.dispose();
+    _tabSwipeProgress.dispose();
+    _liveBookingsNotifier.dispose();
+    _splashExitProgress.dispose();
     super.dispose();
+  }
+
+  void _syncBookingsNotifier() {
+    _liveBookingsNotifier.value = List<Booking>.unmodifiable(_bookings);
+  }
+
+  void _jumpToExplore({
+    VenueType? category,
+    bool openMap = false,
+    bool focusSearch = false,
+    String? venueId,
+  }) {
+    setState(() {
+      _exploreCategory = category;
+      _exploreOpenMap = openMap;
+      _exploreNavNonce++;
+      if (focusSearch) _exploreSearchNonce++;
+      _targetVenueId = venueId;
+      _mapViewActive = openMap;
+      _tab = 1;
+    });
+  }
+
+  void _handleTabSelected(int index, {required bool isCustomer}) {
+    if (_tab == index) return;
+    setState(() => _tab = index);
+    if (isCustomer &&
+        index == 2 &&
+        (_customerSignedIn ||
+            _savedCustomerPhone.isNotEmpty ||
+            _savedCustomerEmail.isNotEmpty)) {
+      unawaited(_syncAccountData());
+    }
   }
 
   static bool _bookingHasNotExpired(Booking booking) =>
@@ -805,6 +860,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         _bookings = active;
         _customerBookings = customer;
       });
+      _syncBookingsNotifier();
     }
   }
 
@@ -1117,91 +1173,22 @@ class _HagzyHomeState extends State<HagzyHome> {
     _pendingScanBookingId = null;
     _pendingScanSig = null;
 
-    try {
-      final token = tokenOverride ?? _adminToken ?? _customerToken;
-      Map<String, dynamic> details;
-      if (_api.isConfigured && token != null && token.isNotEmpty) {
-        details = await _api.getBookingQrDetails(token, bookingId, sig: sig);
-      } else {
-        details = await _verifyBookingQr(bookingId, sig);
-      }
-      if (!mounted) return;
-      final bJson = Map<String, dynamic>.from(
-          details['booking'] as Map<String, dynamic>? ?? const {});
-      final fin = Map<String, dynamic>.from(
-          details['financialSummary'] as Map<String, dynamic>? ?? const {});
-      var checkedInNow =
-          bJson['checkedIn'] == true || bJson['status'] == 'checked_in';
-      final sigVerified = details['signatureVerified'] == true;
-
-      final ar = _language == 'AR' || kAppLanguage.value == 'AR';
-      await showHagzyAdaptiveModal<void>(
-        context: context,
-        builder: (ctx, isSheet) => StatefulBuilder(
-          builder: (ctx, setDlgState) => HagzyModalCard(
-            isSheet: isSheet,
-            icon: sigVerified ? Icons.verified_rounded : Icons.qr_code_2_rounded,
-            iconColor: sigVerified ? kSuccess : kBrandAccent,
-            iconBackgroundColor:
-                (sigVerified ? kSuccess : kBrandAccent).withValues(alpha: 0.14),
-            title: localized(
-                ar, 'Scanned Booking Check-In', 'تسجيل حضور عبر الباركود'),
-            onClose: () => Navigator.pop(ctx),
-            content: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: kSurfaceSubtle,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: kBorder),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('${localized(ar, 'Guest', 'العميل')}: ${bJson['customer'] ?? bJson['customerName'] ?? ''}'),
-                  if ((bJson['phone'] ?? '').toString().isNotEmpty)
-                    Text('${localized(ar, 'Phone', 'الهاتف')}: ${bJson['phone']}'),
-                  Text('${localized(ar, 'Venue', 'المكان')}: ${bJson['venueName'] ?? bJson['venueId']}'),
-                  Text('${localized(ar, 'Unit', 'الوحدة')}: ${bJson['unitName'] ?? bJson['itemId'] ?? ''}'),
-                  Text('${localized(ar, 'Status', 'الحالة')}: ${checkedInNow ? localized(ar, 'CHECKED IN ✓', 'تم الحضور ✓') : bJson['status']}'),
-                  const SizedBox(height: 8),
-                  if (fin.isNotEmpty)
-                    Text(
-                      localized(
-                        ar,
-                        'Deposit Paid: ${fin['paidAmount']} EGP · Due at Venue: ${fin['remainingDue']} EGP',
-                        'المدفوع: ${fin['paidAmount']} ج.م · المتبقي بالمكان: ${fin['remainingDue']} ج.م',
-                      ),
-                      style: TextStyle(
-                          fontWeight: FontWeight.w800, color: kInk),
-                    ),
-                ],
-              ),
-            ),
-            primaryUseFilledButton: true,
-            primaryLabel: checkedInNow
-                ? localized(ar, 'Close', 'إغلاق')
-                : localized(ar, 'Check In Guest', 'تسجيل حضور العميل'),
-            onPrimary: checkedInNow
-                ? () => Navigator.pop(ctx)
-                : () async {
-                    await _checkInBooking(bookingId, sig);
-                    setDlgState(() => checkedInNow = true);
-                  },
-            secondaryLabel:
-                checkedInNow ? null : localized(ar, 'Close', 'إغلاق'),
-            onSecondary: checkedInNow ? null : () => Navigator.pop(ctx),
-          ),
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        _message(
-          'Could not verify QR: ${e.toString().replaceFirst('Exception: ', '')}',
-          error: true,
-        );
-      }
-    }
+    final ar = _language == 'AR' || kAppLanguage.value == 'AR';
+    final token = tokenOverride ?? _adminToken ?? _customerToken;
+    await showPartnerQrScanner(
+      context: context,
+      arabic: ar,
+      initialScanBookingId: bookingId,
+      initialScanSig: sig,
+      localBookings: _bookings,
+      onVerifyBookingQr: (id, s) async {
+        if (_api.isConfigured && token != null && token.isNotEmpty) {
+          return _api.getBookingQrDetails(token, id, sig: s);
+        }
+        return _verifyBookingQr(id, s);
+      },
+      onCheckInBooking: _checkInBooking,
+    );
   }
 
   Future<void> _updateBookingReminder(Booking booking, int offsetMinutes) async {
@@ -1972,6 +1959,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         _bookings = activeBookings;
         if (_mode != 'admin') _customerBookings = List.of(activeBookings);
       });
+      _syncBookingsNotifier();
     }
   }
 
@@ -1987,7 +1975,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
           side: BorderSide(
-            color: isDark ? const Color(0xFF2E4D41) : const Color(0xFF334155),
+            color: isDark ? kBorderStrong : const Color(0xFF2E2A25),
             width: 1,
           ),
         ),
@@ -1995,9 +1983,7 @@ class _HagzyHomeState extends State<HagzyHome> {
           text,
           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
         ),
-        backgroundColor: error
-            ? Colors.red.shade700
-            : (isDark ? const Color(0xFF1F352D) : const Color(0xFF0F172A)),
+        backgroundColor: error ? kError : kSnackBarBg,
       ),
     );
   }
@@ -2052,7 +2038,7 @@ class _HagzyHomeState extends State<HagzyHome> {
       final prefs = await SharedPreferences.getInstance();
       final isAr = _language == 'AR';
       if (!permanent) {
-        // Soft delete / Move to Trash
+        // Soft delete / Move to Trash (syncs soft-delete to Supabase so Web & Mobile stay identical)
         _archivedVenues = [
           ..._archivedVenues.where((v) => v.id != venue.id),
           venue,
@@ -2062,6 +2048,11 @@ class _HagzyHomeState extends State<HagzyHome> {
           kArchivedVenuesStorageKey,
           jsonEncode(_archivedVenues.map((v) => v.toCacheJson()).toList()),
         );
+        if (_api.isConfigured && !_isReviewerSession && _adminToken != null) {
+          try {
+            await _api.deleteVenue(_adminToken!, venue.id);
+          } catch (_) {}
+        }
         final nextVenues = _venues.where((value) => value.id != venue.id).toList();
         await _commit(nextVenues, _bookings);
         _message(isAr
@@ -2114,6 +2105,9 @@ class _HagzyHomeState extends State<HagzyHome> {
         kDeletedVenueIdsStorageKey,
         _deletedVenueIds.toList(),
       );
+      if (_api.isConfigured && !_isReviewerSession && _adminToken != null) {
+        await _saveAdminVenue(venue);
+      }
       final nextVenues = [..._venues.where((v) => v.id != venue.id), venue];
       await _commit(nextVenues, _bookings);
       _message(isAr
@@ -2930,7 +2924,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                               TextButton(
                                 onPressed: () {
                                   Navigator.pop(context);
-                                  setState(() => _tab = 2);
+                                  setState(() => _tab = 3);
                                 },
                                 style: TextButton.styleFrom(
                                   foregroundColor: kGreen,
@@ -3068,7 +3062,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                             borderRadius: BorderRadius.circular(
                                 HagzyTokens.radiusLarge),
                             border: Border.all(
-                              color: kVolt.withValues(alpha: 0.35),
+                              color: kBrandAccent.withValues(alpha: 0.35),
                               width: 1.1,
                             ),
                           ),
@@ -3088,14 +3082,14 @@ class _HagzyHomeState extends State<HagzyHome> {
                                       style: TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 12.5,
-                                          color: kVolt),
+                                          color: kBrandAccent),
                                     ),
                                     Text(
                                       '-${formatMoney(savedAmount)} EGP (was ${formatMoney(rawAmount)})',
                                       style: hagzyMonoStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 12.0,
-                                          color: kVolt,
+                                          color: kBrandAccent,
                                           arabic: arabic),
                                     ),
                                   ],
@@ -3115,14 +3109,14 @@ class _HagzyHomeState extends State<HagzyHome> {
                                       style: TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 12.5,
-                                          color: kVolt),
+                                          color: kBrandAccent),
                                     ),
                                     Text(
                                       '-${formatMoney(currentWalletDeducted)} EGP',
                                       style: hagzyMonoStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 12.0,
-                                          color: kVolt,
+                                          color: kBrandAccent,
                                           arabic: arabic),
                                     ),
                                   ],
@@ -3176,7 +3170,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 11, vertical: 5),
                                     decoration: BoxDecoration(
-                                      color: kVolt,
+                                      color: kBrandAccent,
                                       borderRadius: BorderRadius.circular(
                                           HagzyTokens.radiusSmall),
                                     ),
@@ -3213,7 +3207,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Icon(Icons.verified_user_outlined,
-                                      size: 14, color: kVolt),
+                                      size: 14, color: kBrandAccent),
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
@@ -3458,7 +3452,7 @@ class _HagzyHomeState extends State<HagzyHome> {
               arabic,
               'Booking confirmed! Deposit paid from your Hagzy wallet.',
               'تم تأكيد الحجز! تم دفع العربون بنجاح من محفظة حجزي'));
-          if (mounted) setState(() => _tab = 1);
+          if (mounted) setState(() => _tab = 2);
         } else {
           await _showPaymentMethods(savedBooking, dueNow);
         }
@@ -3847,7 +3841,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                   .map((b) => b.id == booking.id ? updated : b)
                   .toList();
               await _commit(_venues, nextBookings);
-              if (mounted) setState(() => _tab = 1);
+              if (mounted) setState(() => _tab = 2);
               _startPendingBookingVerificationPoll(booking.id);
             },
           ),
@@ -3855,7 +3849,7 @@ class _HagzyHomeState extends State<HagzyHome> {
       );
       if (verified == true && mounted) {
         await _refreshCustomerBookingAfterPayment(booking);
-        if (mounted) setState(() => _tab = 1);
+        if (mounted) setState(() => _tab = 2);
         _message(localized(
             arabic,
             'Payment verified! Booking is now confirmed.',
@@ -3864,7 +3858,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         _startPendingBookingVerificationPoll(booking.id);
       }
     } else if (method == 'later') {
-      if (mounted) setState(() => _tab = 1);
+      if (mounted) setState(() => _tab = 2);
       if (!_api.isConfigured) {
         _message(localized(
             arabic,
@@ -3894,9 +3888,18 @@ class _HagzyHomeState extends State<HagzyHome> {
       }
       try {
         final remote = await _api.bookingStatus(bookingId);
-        final updated = Booking.fromJson(remote);
-        if (updated.isConfirmed) {
+        final parsed = Booking.fromJson(remote);
+        if (parsed.isConfirmed) {
           timer.cancel();
+          final prev = _bookings.where((b) => b.id == bookingId).firstOrNull;
+          final updated = parsed.copyWith(
+            qrSignature: parsed.qrSignature.isNotEmpty
+                ? parsed.qrSignature
+                : prev?.qrSignature,
+            qrCheckInUrl: parsed.qrCheckInUrl.isNotEmpty
+                ? parsed.qrCheckInUrl
+                : prev?.qrCheckInUrl,
+          );
           final newBookings =
               _bookings.map((b) => b.id == bookingId ? updated : b).toList();
           final newCustomerBookings = _customerBookings
@@ -3906,8 +3909,9 @@ class _HagzyHomeState extends State<HagzyHome> {
           if (mounted) {
             setState(() {
               _customerBookings = newCustomerBookings;
-              _tab = 1;
+              _tab = 2;
             });
+            unawaited(_syncAccountData());
             _message(localized(
               _language == 'AR',
               'Payment verified! Your booking is now confirmed ✓',
@@ -4465,11 +4469,20 @@ class _HagzyHomeState extends State<HagzyHome> {
           booking.id,
           token: _customerToken ?? _adminToken,
         );
-        final updated = Booking.fromJson(remote);
-        if (updated.isConfirmed) {
+        final parsed = Booking.fromJson(remote);
+        if (parsed.isConfirmed) {
+          final updated = parsed.copyWith(
+            qrSignature: parsed.qrSignature.isNotEmpty
+                ? parsed.qrSignature
+                : booking.qrSignature,
+            qrCheckInUrl: parsed.qrCheckInUrl.isNotEmpty
+                ? parsed.qrCheckInUrl
+                : booking.qrCheckInUrl,
+          );
           final next =
               _bookings.map((b) => b.id == booking.id ? updated : b).toList();
           await _commit(_venues, next);
+          unawaited(_syncAccountData());
           return;
         }
       } catch (_) {}
@@ -5291,6 +5304,7 @@ class _HagzyHomeState extends State<HagzyHome> {
       _bookings = [];
       _tab = 0;
     });
+    _syncBookingsNotifier();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(kCustomerProfileStorageKey);
@@ -5342,6 +5356,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         _bookings = [];
         _tab = 0;
       });
+      _syncBookingsNotifier();
     }
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -5786,7 +5801,10 @@ class _HagzyHomeState extends State<HagzyHome> {
                           setState(() => _tab = 0);
                         }
                       },
-                      onLongPress: () => setState(() => _showSplash = true),
+                      onLongPress: () {
+                        _splashExitProgress.value = 0.0;
+                        setState(() => _showSplash = true);
+                      },
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -5859,15 +5877,10 @@ class _HagzyHomeState extends State<HagzyHome> {
                             selectedIndex: _tab,
                             arabic: arabic,
                             bookingCount: bookingCount,
-                            onSelect: (index) {
-                              setState(() => _tab = index);
-                              if (index == 1 &&
-                                  (_customerSignedIn ||
-                                      _savedCustomerPhone.isNotEmpty ||
-                                      _savedCustomerEmail.isNotEmpty)) {
-                                unawaited(_syncAccountData());
-                              }
-                            },
+                            onSelect: (index) => _handleTabSelected(
+                              index,
+                              isCustomer: true,
+                            ),
                           ),
                           const Spacer(),
                         ] else ...[
@@ -5952,12 +5965,12 @@ class _HagzyHomeState extends State<HagzyHome> {
                           },
                           style: btnStyle.copyWith(
                             foregroundColor: WidgetStatePropertyAll(
-                              kDarkMode.value ? kVolt : kObsidian,
+                              kDarkMode.value ? kBrandAccent : kObsidian,
                             ),
                           ),
                           icon: HagzyThemeModeIcon(
                             isDark: kDarkMode.value,
-                            color: kDarkMode.value ? kVolt : kObsidian,
+                            color: kDarkMode.value ? kBrandAccent : kObsidian,
                             size: 19,
                           ),
                         ),
@@ -5976,19 +5989,19 @@ class _HagzyHomeState extends State<HagzyHome> {
                               if (!_customerSignedIn) {
                                 setState(() => _browsingAsGuest = false);
                               } else {
-                                setState(() => _tab = 2);
+                                setState(() => _tab = 3);
                               }
                             },
                             style: btnStyle.copyWith(
                               backgroundColor: WidgetStatePropertyAll(
-                                _tab == 2 ? kAccentSurface : kPanel,
+                                _tab == 3 ? kAccentSurface : kPanel,
                               ),
                               foregroundColor: WidgetStatePropertyAll(
-                                _tab == 2 ? kAccentOnSurface : kInk,
+                                _tab == 3 ? kAccentOnSurface : kInk,
                               ),
                               side: WidgetStatePropertyAll(
                                 BorderSide(
-                                  color: _tab == 2 ? kAccentSurface : kBorder,
+                                  color: _tab == 3 ? kAccentSurface : kBorder,
                                 ),
                               ),
                             ),
@@ -6002,7 +6015,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                                     style: hagzyMonoStyle(
                                       fontWeight: FontWeight.w800,
                                       fontSize: 13.5,
-                                      color: _tab == 2
+                                      color: _tab == 3
                                           ? kAccentOnSurface
                                           : kInk,
                                     ),
@@ -6021,12 +6034,12 @@ class _HagzyHomeState extends State<HagzyHome> {
                               borderRadius: BorderRadius.circular(
                                   HagzyTokens.radiusSmall + 2),
                               border: Border.all(
-                                  color: kVolt.withValues(alpha: 0.35)),
+                                  color: kBrandAccent.withValues(alpha: 0.35)),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                LivePulseDot(color: kVolt, size: 6),
+                                LivePulseDot(color: kBrandAccent, size: 6),
                                 const SizedBox(width: 8),
                                 Text(
                                   arabic
@@ -6081,10 +6094,11 @@ class _HagzyHomeState extends State<HagzyHome> {
                               _mode = 'customer';
                               _tab = 0;
                             });
+                            unawaited(_refreshVenuesFromApi());
                           },
                           icon: Icon(Icons.explore_rounded,
                               size: 16,
-                              color: kDarkMode.value ? kVolt : kObsidian),
+                              color: kDarkMode.value ? kBrandAccent : kObsidian),
                           label: Text(
                             localized(arabic, 'Customer App', 'تطبيق العملاء'),
                             style: const TextStyle(
@@ -6109,6 +6123,12 @@ class _HagzyHomeState extends State<HagzyHome> {
                 builder: (context, constraints) {
                   final showOwnerSidebar = !isCustomer &&
                       constraints.maxWidth >= HagzyTokens.breakpointTablet;
+                  final isMobileViewport =
+                      constraints.maxWidth < HagzyTokens.breakpointTablet;
+                  final swipeEnabled = isMobileViewport &&
+                      !(_mapViewActive &&
+                          ((isCustomer && _tab == 1) ||
+                              (isPreview && _tab == 0)));
                   final maxWidth = constraints.maxWidth < 600
                       ? 520.0
                       : HagzyTokens.maxContentWidth;
@@ -6122,15 +6142,63 @@ class _HagzyHomeState extends State<HagzyHome> {
                         _buildOfflineOrErrorBanner(arabic),
                       Expanded(
                         child: isCustomer
-                            ? IndexedStack(
-                                index: _tab.clamp(0, 2),
+                            ? HagzySwipeTabView(
+                                key: const ValueKey<String>(
+                                    'hagzy_swipe_customer'),
+                                selectedIndex: _tab.clamp(0, 3),
+                                swipeEnabled: swipeEnabled,
+                                livePositionNotifier: _tabSwipeProgress,
+                                onPageChanged: (index) => _handleTabSelected(
+                                  index,
+                                  isCustomer: true,
+                                ),
                                 children: [
+                                  HomeTab(
+                                    venues: _venues,
+                                    bookings: _bookings,
+                                    arabic: arabic,
+                                    currentArea: _currentArea,
+                                    onChooseArea: _chooseCustomerAreaFromProfile,
+                                    onExploreCategory: (type) =>
+                                        _jumpToExplore(category: type),
+                                    onExploreAll: () => _jumpToExplore(),
+                                    onExploreSearch: () =>
+                                        _jumpToExplore(focusSearch: true),
+                                    onExploreMap: () =>
+                                        _jumpToExplore(openMap: true),
+                                    onSelectVenue: (v) =>
+                                        _jumpToExplore(venueId: v.id),
+                                    onOpenBookings: () => _handleTabSelected(
+                                      2,
+                                      isCustomer: true,
+                                    ),
+                                    onOpenProfile: () => _handleTabSelected(
+                                      3,
+                                      isCustomer: true,
+                                    ),
+                                    onChoosePayment: (booking) =>
+                                        _showPaymentMethods(
+                                      booking,
+                                      booking.dueNow ?? booking.price,
+                                    ),
+                                    onRefresh: () =>
+                                        _handleRefresh(userInitiated: true),
+                                    bookingsListenable: _liveBookingsNotifier,
+                                    customerName: _savedCustomerName,
+                                    isSignedIn: _customerSignedIn,
+                                    walletBalance: _walletBalance,
+                                  ),
                                   BookTab(
                                     venues: _venues,
                                     bookings: _bookings,
                                     arabic: arabic,
                                     initialVenueId: _targetVenueId,
                                     currentArea: _currentArea,
+                                    embeddedInShell: true,
+                                    initialCategory: _exploreCategory,
+                                    initialOpenMap: _exploreOpenMap,
+                                    focusSearchNonce: _exploreSearchNonce,
+                                    navigationNonce: _exploreNavNonce,
                                     onBook: (venue, item, startsAt, [h, d]) =>
                                         _createBooking(
                                       venue: venue,
@@ -6147,10 +6215,28 @@ class _HagzyHomeState extends State<HagzyHome> {
                                     },
                                     onRefresh: () =>
                                         _handleRefresh(userInitiated: true),
+                                    onMapViewChanged: (active) {
+                                      if (_mapViewActive != active) {
+                                        setState(() => _mapViewActive = active);
+                                      }
+                                    },
+                                    customerName: _savedCustomerName,
+                                    isSignedIn: _customerSignedIn,
+                                    walletBalance: _walletBalance,
+                                    onOpenBookings: () => _handleTabSelected(
+                                      2,
+                                      isCustomer: true,
+                                    ),
+                                    onChoosePayment: (booking) =>
+                                        _showPaymentMethods(
+                                      booking,
+                                      booking.dueNow ?? booking.price,
+                                    ),
                                   ),
                                   MyBookingsTab(
                                     venues: _venues,
                                     bookings: _bookings,
+                                    bookingsListenable: _liveBookingsNotifier,
                                     userToken: _customerToken,
                                     walletBalance: _walletBalance,
                                     onWalletUpdated: _handleWalletUpdated,
@@ -6174,11 +6260,9 @@ class _HagzyHomeState extends State<HagzyHome> {
                                           userInitiated: false);
                                     },
                                     onScreenOpened: () => _syncAccountData(),
-                                    onBookAgain: (venueId) => setState(() {
-                                      _tab = 0;
-                                      _targetVenueId = venueId;
-                                    }),
-                                    onExplore: () => setState(() => _tab = 0),
+                                    onBookAgain: (venueId) =>
+                                        _jumpToExplore(venueId: venueId),
+                                    onExplore: () => _jumpToExplore(),
                                     api: _api,
                                     apiConfigured: _api.isConfigured,
                                   ),
@@ -6208,306 +6292,249 @@ class _HagzyHomeState extends State<HagzyHome> {
                                     onChangeLanguage: () => _changeLanguage(
                                         _language == 'AR' ? 'EN' : 'AR'),
                                     onViewBookings: () {
-                                      setState(() => _tab = 1);
+                                      setState(() => _tab = 2);
                                       unawaited(_syncAccountData());
                                     },
                                     onSelectArea:
                                         _chooseCustomerAreaFromProfile,
-                                    onAutoAssignGps: () {
-                                      setState(() => _tab = 0);
-                                    },
+                                    onAutoAssignGps: () => _jumpToExplore(),
                                     onToggleDarkMode: _toggleDarkMode,
                                     onSwitchToAdmin: _switchToAdminPortal,
                                   ),
                                 ],
                               )
-                            : AnimatedSwitcher(
-                                duration: HagzyMotion.reduced(context)
-                                    ? Duration.zero
-                                    : HagzyTokens.durationMedium,
-                                switchInCurve: HagzyTokens.curveStandard,
-                                switchOutCurve: Curves.easeInCubic,
-                                transitionBuilder: (child, animation) =>
-                                    FadeTransition(
-                                  opacity: CurvedAnimation(
-                                    parent: animation,
-                                    curve: HagzyTokens.curveStandard,
-                                  ),
-                                  child: SlideTransition(
-                                    position: Tween<Offset>(
-                                      begin: const Offset(0.0, 0.015),
-                                      end: Offset.zero,
-                                    ).animate(CurvedAnimation(
-                                      parent: animation,
-                                      curve: HagzyTokens.curveStandard,
-                                    )),
-                                    child: child,
-                                  ),
+                            : HagzySwipeTabView(
+                                key: ValueKey<String>('hagzy_swipe_$_mode'),
+                                selectedIndex:
+                                    _tab.clamp(0, isPreview ? 4 : 3),
+                                swipeEnabled: swipeEnabled,
+                                livePositionNotifier: _tabSwipeProgress,
+                                onPageChanged: (index) => _handleTabSelected(
+                                  index,
+                                  isCustomer: false,
                                 ),
-                                child: KeyedSubtree(
-                                  key: ValueKey<int>(_tab),
-                                  child: isPreview
-                                        ? switch (_tab) {
-                                            0 => BookTab(
-                                                venues: _venues,
-                                                bookings: _bookings,
-                                                arabic: arabic,
-                                                initialVenueId: _targetVenueId,
-                                                onBook: (venue, item, startsAt, [h, d]) =>
-                                                    _createBooking(
-                                                  venue: venue,
-                                                  item: item,
-                                                  initialStart: startsAt,
-                                                  initialHeadcount: h,
-                                                ),
-                                                onAddVenue: (type) => _addVenue(
-                                                  initialType:
-                                                      type ?? VenueType.sports,
-                                                ),
-                                                onAddReview: _addReview,
-                                                onRefresh: () =>
-                                                    _handleRefresh(userInitiated: true),
-                                              ),
-                                            1 => ManageTab(
-                                                venues: _venues,
-                                                ownerId: _savedCustomerEmail.isNotEmpty
-                                                    ? _savedCustomerEmail
-                                                    : (_savedCustomerPhone.isNotEmpty
-                                                        ? _savedCustomerPhone
-                                                        : 'owner'),
-                                                isSingularPartner:
-                                                    _isSingularPartner,
-                                                partnerRequests:
-                                                    _isSingularPartner
-                                                        ? const []
-                                                        : _partnerRequests,
-                                                onApprovePartnerRequest:
-                                                    _isSingularPartner
-                                                        ? null
-                                                        : _approvePartnerRequest,
-                                                onRejectPartnerRequest:
-                                                    _isSingularPartner
-                                                        ? null
-                                                        : _rejectPartnerRequest,
-                                                onRefreshPartnerRequests:
-                                                    _isSingularPartner
-                                                        ? null
-                                                        : () =>
-                                                            _loadAdminPartnerRequests(),
-                                                onAddVenue: _addVenue,
-                                                onAddVenueModel: (venue) async {
-                                                  await _runSave(() async {
-                                                    await _saveAdminVenue(venue);
-                                                    await _commit([..._venues, venue], _bookings);
-                                                  });
-                                                },
-                                                onEditVenue: _editVenue,
-                                                onAddItem: _addItem,
-                                                onAddService: _addService,
-                                                onRemoveService: _removeService,
-                                                onDelete: _deleteVenue,
-                                                archivedVenues: _portalArchivedVenues,
-                                                onRestoreVenue: _restoreVenue,
-                                                onPermanentDeleteVenue: (v) => _deleteVenue(v, permanent: true),
-                                                onRemoveItem: _removeItem,
-                                                onSyncFirebase: _syncAllVenuesToCloud,
-                                                onExploreCustomerApp: () => setState(() {
-                                                  _partnerSwitchedToCustomerApp = true;
-                                                  _mode = 'customer';
-                                                  _tab = 0;
-                                                }),
-                                              ),
-                                            2 => PosTab(
-                                                venues: _venues,
-                                                bookings: _bookings,
-                                                adminNotifications:
-                                                    _adminNotifications,
-                                                onMarkNotificationRead:
-                                                    _markAdminNotificationRead,
-                                                onVerifyBookingQr:
-                                                    _verifyBookingQr,
-                                                onCheckInBooking:
-                                                    _checkInBooking,
-                                                onWalkIn: (venue, item) =>
-                                                    _createBooking(
-                                                  venue: venue,
-                                                  item: item,
-                                                  walkIn: true,
-                                                ),
-                                                onBlockSlot: (venue, item, start,
-                                                        duration, reason) =>
-                                                    _blockSlot(
-                                                  venue: venue,
-                                                  item: item,
-                                                  start: start,
-                                                  duration: duration,
-                                                  reason: reason,
-                                                ),
-                                                onCancel: _cancelBooking,
-                                                onConfirm: _confirmBooking,
-                                              ),
-                                            3 => AnalyticsTab(
-                                                venues: _venues,
-                                                bookings: _bookings,
-                                              ),
-                                            4 => PaymentTab(
-                                                apiConfigured: _api.isConfigured,
-                                                localPreview: isPreview,
-                                                bookings: _bookings,
-                                                onLoadGatewayStatus:
-                                                    _loadGatewayStatus,
-                                                onLoadReviewQueue:
-                                                    _loadReviewQueue,
-                                                onAttachReviewItem:
-                                                    _attachReviewQueueItem,
-                                              ),
-                                            _ => PosTab(
-                                                venues: _venues,
-                                                bookings: _bookings,
-                                                adminNotifications:
-                                                    _adminNotifications,
-                                                onMarkNotificationRead:
-                                                    _markAdminNotificationRead,
-                                                onVerifyBookingQr:
-                                                    _verifyBookingQr,
-                                                onCheckInBooking:
-                                                    _checkInBooking,
-                                                onWalkIn: (venue, item) =>
-                                                    _createBooking(
-                                                  venue: venue,
-                                                  item: item,
-                                                  walkIn: true,
-                                                ),
-                                                onBlockSlot: (venue, item, start,
-                                                        duration, reason) =>
-                                                    _blockSlot(
-                                                  venue: venue,
-                                                  item: item,
-                                                  start: start,
-                                                  duration: duration,
-                                                  reason: reason,
-                                                ),
-                                                onCancel: _cancelBooking,
-                                                onConfirm: _confirmBooking,
-                                              ),
-                                          }
-                                        : switch (_tab) {
-                                            0 => PosTab(
-                                            venues: _portalVenues,
-                                            bookings: _portalBookings,
-                                            adminNotifications:
-                                                _adminNotifications,
-                                            onMarkNotificationRead:
-                                                _markAdminNotificationRead,
-                                            onVerifyBookingQr:
-                                                _verifyBookingQr,
-                                            onCheckInBooking: _checkInBooking,
-                                            onWalkIn: (venue, item) =>
-                                                _createBooking(
-                                              venue: venue,
-                                              item: item,
-                                              walkIn: true,
-                                            ),
-                                            onBlockSlot: (venue, item, start,
-                                                    duration, reason) =>
-                                                _blockSlot(
-                                              venue: venue,
-                                              item: item,
-                                              start: start,
-                                              duration: duration,
-                                              reason: reason,
-                                            ),
-                                            onCancel: _cancelBooking,
-                                            onConfirm: _confirmBooking,
+                                children: isPreview
+                                    ? [
+                                        BookTab(
+                                          venues: _venues,
+                                          bookings: _bookings,
+                                          arabic: arabic,
+                                          initialVenueId: _targetVenueId,
+                                          onBook: (venue, item, startsAt,
+                                                  [h, d]) =>
+                                              _createBooking(
+                                            venue: venue,
+                                            item: item,
+                                            initialStart: startsAt,
+                                            initialHeadcount: h,
                                           ),
-                                        1 => ManageTab(
-                                            venues: _portalVenues,
-                                            ownerId: _savedCustomerId.isNotEmpty
-                                                ? _savedCustomerId
-                                                : (_savedCustomerEmail.isNotEmpty
-                                                    ? _savedCustomerEmail
-                                                    : (_savedCustomerPhone.isNotEmpty
-                                                        ? _savedCustomerPhone
-                                                        : 'owner')),
-                                            isSingularPartner: _isSingularPartner,
-                                            partnerRequests: _isSingularPartner
-                                                ? const []
-                                                : _partnerRequests,
-                                            onApprovePartnerRequest: _isSingularPartner
-                                                ? null
-                                                : _approvePartnerRequest,
-                                            onRejectPartnerRequest: _isSingularPartner
-                                                ? null
-                                                : _rejectPartnerRequest,
-                                            onRefreshPartnerRequests: _isSingularPartner
-                                                ? null
-                                                : () => _loadAdminPartnerRequests(),
-                                            onAddVenue: _addVenue,
-                                            onAddVenueModel: (venue) async {
-                                              await _runSave(() async {
-                                                await _saveAdminVenue(venue);
-                                                await _commit([..._venues, venue], _bookings);
-                                              });
-                                            },
-                                            onEditVenue: _editVenue,
-                                            onAddItem: _addItem,
-                                            onAddService: _addService,
-                                            onRemoveService: _removeService,
-                                            onDelete: _deleteVenue,
-                                            archivedVenues: _portalArchivedVenues,
-                                            onRestoreVenue: _restoreVenue,
-                                            onPermanentDeleteVenue: (v) => _deleteVenue(v, permanent: true),
-                                            onRemoveItem: _removeItem,
-                                            onSyncFirebase: _syncAllVenuesToCloud,
+                                          onAddVenue: (type) => _addVenue(
+                                            initialType:
+                                                type ?? VenueType.sports,
                                           ),
-                                        2 => AnalyticsTab(
-                                            venues: _portalVenues,
-                                            bookings: _portalBookings,
+                                          onAddReview: _addReview,
+                                          onRefresh: () => _handleRefresh(
+                                              userInitiated: true),
+                                          onMapViewChanged: (active) {
+                                            if (_mapViewActive != active) {
+                                              setState(() =>
+                                                  _mapViewActive = active);
+                                            }
+                                          },
+                                        ),
+                                        ManageTab(
+                                          venues: _venues,
+                                          ownerId: _savedCustomerEmail.isNotEmpty
+                                              ? _savedCustomerEmail
+                                              : (_savedCustomerPhone.isNotEmpty
+                                                  ? _savedCustomerPhone
+                                                  : 'owner'),
+                                          isSingularPartner: _isSingularPartner,
+                                          partnerRequests: _isSingularPartner
+                                              ? const []
+                                              : _partnerRequests,
+                                          onApprovePartnerRequest:
+                                              _isSingularPartner
+                                                  ? null
+                                                  : _approvePartnerRequest,
+                                          onRejectPartnerRequest:
+                                              _isSingularPartner
+                                                  ? null
+                                                  : _rejectPartnerRequest,
+                                          onRefreshPartnerRequests:
+                                              _isSingularPartner
+                                                  ? null
+                                                  : () =>
+                                                      _loadAdminPartnerRequests(),
+                                          onAddVenue: _addVenue,
+                                          onAddVenueModel: (venue) async {
+                                            await _runSave(() async {
+                                              await _saveAdminVenue(venue);
+                                              await _commit(
+                                                  [..._venues, venue],
+                                                  _bookings);
+                                            });
+                                          },
+                                          onEditVenue: _editVenue,
+                                          onAddItem: _addItem,
+                                          onAddService: _addService,
+                                          onRemoveService: _removeService,
+                                          onDelete: _deleteVenue,
+                                          archivedVenues: _portalArchivedVenues,
+                                          onRestoreVenue: _restoreVenue,
+                                          onPermanentDeleteVenue: (v) =>
+                                              _deleteVenue(v, permanent: true),
+                                          onRemoveItem: _removeItem,
+                                          onSyncFirebase:
+                                              _syncAllVenuesToCloud,
+                                          onExploreCustomerApp: () {
+                                            setState(() {
+                                              _partnerSwitchedToCustomerApp =
+                                                  true;
+                                              _mode = 'customer';
+                                              _tab = 0;
+                                            });
+                                            unawaited(_refreshVenuesFromApi());
+                                          },
+                                        ),
+                                        PosTab(
+                                          venues: _venues,
+                                          bookings: _bookings,
+                                          adminNotifications:
+                                              _adminNotifications,
+                                          onMarkNotificationRead:
+                                              _markAdminNotificationRead,
+                                          onVerifyBookingQr: _verifyBookingQr,
+                                          onCheckInBooking: _checkInBooking,
+                                          onWalkIn: (venue, item) =>
+                                              _createBooking(
+                                            venue: venue,
+                                            item: item,
+                                            walkIn: true,
                                           ),
-                                        3 => PaymentTab(
-                                            apiConfigured: _api.isConfigured,
-                                            localPreview: isPreview,
-                                            bookings: _portalBookings,
-                                            onLoadGatewayStatus:
-                                                _loadGatewayStatus,
-                                            onLoadReviewQueue: _loadReviewQueue,
-                                            onAttachReviewItem:
-                                                _attachReviewQueueItem,
+                                          onBlockSlot: (venue, item, start,
+                                                  duration, reason) =>
+                                              _blockSlot(
+                                            venue: venue,
+                                            item: item,
+                                            start: start,
+                                            duration: duration,
+                                            reason: reason,
                                           ),
-                                        _ => PosTab(
-                                            venues: _portalVenues,
-                                            bookings: _portalBookings,
-                                            adminNotifications:
-                                                _adminNotifications,
-                                            onMarkNotificationRead:
-                                                _markAdminNotificationRead,
-                                            onVerifyBookingQr:
-                                                _verifyBookingQr,
-                                            onCheckInBooking: _checkInBooking,
-                                            onWalkIn: (venue, item) =>
-                                                _createBooking(
-                                              venue: venue,
-                                              item: item,
-                                              walkIn: true,
-                                            ),
-                                            onBlockSlot: (venue, item, start,
-                                                    duration, reason) =>
-                                                _blockSlot(
-                                              venue: venue,
-                                              item: item,
-                                              start: start,
-                                              duration: duration,
-                                              reason: reason,
-                                            ),
-                                            onCancel: _cancelBooking,
-                                            onConfirm: _confirmBooking,
+                                          onCancel: _cancelBooking,
+                                          onConfirm: _confirmBooking,
+                                        ),
+                                        AnalyticsTab(
+                                          venues: _venues,
+                                          bookings: _bookings,
+                                        ),
+                                        PaymentTab(
+                                          apiConfigured: _api.isConfigured,
+                                          localPreview: isPreview,
+                                          bookings: _bookings,
+                                          onLoadGatewayStatus:
+                                              _loadGatewayStatus,
+                                          onLoadReviewQueue: _loadReviewQueue,
+                                          onAttachReviewItem:
+                                              _attachReviewQueueItem,
+                                        ),
+                                      ]
+                                    : [
+                                        PosTab(
+                                          venues: _portalVenues,
+                                          bookings: _portalBookings,
+                                          adminNotifications:
+                                              _adminNotifications,
+                                          onMarkNotificationRead:
+                                              _markAdminNotificationRead,
+                                          onVerifyBookingQr: _verifyBookingQr,
+                                          onCheckInBooking: _checkInBooking,
+                                          onWalkIn: (venue, item) =>
+                                              _createBooking(
+                                            venue: venue,
+                                            item: item,
+                                            walkIn: true,
                                           ),
-                                      },
+                                          onBlockSlot: (venue, item, start,
+                                                  duration, reason) =>
+                                              _blockSlot(
+                                            venue: venue,
+                                            item: item,
+                                            start: start,
+                                            duration: duration,
+                                            reason: reason,
+                                          ),
+                                          onCancel: _cancelBooking,
+                                          onConfirm: _confirmBooking,
+                                        ),
+                                        ManageTab(
+                                          venues: _portalVenues,
+                                          ownerId: _savedCustomerId.isNotEmpty
+                                              ? _savedCustomerId
+                                              : (_savedCustomerEmail.isNotEmpty
+                                                  ? _savedCustomerEmail
+                                                  : (_savedCustomerPhone
+                                                          .isNotEmpty
+                                                      ? _savedCustomerPhone
+                                                      : 'owner')),
+                                          isSingularPartner: _isSingularPartner,
+                                          partnerRequests: _isSingularPartner
+                                              ? const []
+                                              : _partnerRequests,
+                                          onApprovePartnerRequest:
+                                              _isSingularPartner
+                                                  ? null
+                                                  : _approvePartnerRequest,
+                                          onRejectPartnerRequest:
+                                              _isSingularPartner
+                                                  ? null
+                                                  : _rejectPartnerRequest,
+                                          onRefreshPartnerRequests:
+                                              _isSingularPartner
+                                                  ? null
+                                                  : () =>
+                                                      _loadAdminPartnerRequests(),
+                                          onAddVenue: _addVenue,
+                                          onAddVenueModel: (venue) async {
+                                            await _runSave(() async {
+                                              await _saveAdminVenue(venue);
+                                              await _commit(
+                                                  [..._venues, venue],
+                                                  _bookings);
+                                            });
+                                          },
+                                          onEditVenue: _editVenue,
+                                          onAddItem: _addItem,
+                                          onAddService: _addService,
+                                          onRemoveService: _removeService,
+                                          onDelete: _deleteVenue,
+                                          archivedVenues: _portalArchivedVenues,
+                                          onRestoreVenue: _restoreVenue,
+                                          onPermanentDeleteVenue: (v) =>
+                                              _deleteVenue(v, permanent: true),
+                                          onRemoveItem: _removeItem,
+                                          onSyncFirebase:
+                                              _syncAllVenuesToCloud,
+                                        ),
+                                        AnalyticsTab(
+                                          venues: _portalVenues,
+                                          bookings: _portalBookings,
+                                        ),
+                                        PaymentTab(
+                                          apiConfigured: _api.isConfigured,
+                                          localPreview: isPreview,
+                                          bookings: _portalBookings,
+                                          onLoadGatewayStatus:
+                                              _loadGatewayStatus,
+                                          onLoadReviewQueue: _loadReviewQueue,
+                                          onAttachReviewItem:
+                                              _attachReviewQueueItem,
+                                        ),
+                                      ],
                               ),
-                            ),
-                          ),
-                        ],
-                      );
+                      ),
+                    ],
+                  );
 
                   if (showOwnerSidebar) {
                     final sidebarItems = isPreview
@@ -6608,15 +6635,9 @@ class _HagzyHomeState extends State<HagzyHome> {
                     singularPartner: _isSingularPartner,
                     arabic: arabic,
                     badgeCount: bookingCount,
-                    onDestinationSelected: (value) {
-                      setState(() => _tab = value);
-                      if (value == 1 &&
-                          (_customerSignedIn ||
-                              _savedCustomerPhone.isNotEmpty ||
-                              _savedCustomerEmail.isNotEmpty)) {
-                        unawaited(_syncAccountData());
-                      }
-                    },
+                    livePosition: _tabSwipeProgress,
+                    onDestinationSelected: (value) =>
+                        _handleTabSelected(value, isCustomer: isCustomer),
                   ),
           ),
         ),
@@ -6625,18 +6646,43 @@ class _HagzyHomeState extends State<HagzyHome> {
 
     if (!_showSplash) return mainApp;
 
-    return Stack(
-      children: [
-        mainApp,
-        Positioned.fill(
-          child: HagzySplashOverlay(
-            arabic: arabic,
-            onDismiss: () {
-              if (mounted) setState(() => _showSplash = false);
+    final splashBg =
+        (Theme.of(context).brightness == Brightness.dark || kDarkMode.value)
+            ? const Color(0xFF121110)
+            : kPaperLight;
+
+    return ColoredBox(
+      color: splashBg,
+      child: Stack(
+        children: [
+          ValueListenableBuilder<double>(
+            valueListenable: _splashExitProgress,
+            child: mainApp,
+            builder: (context, exitT, child) {
+              final t = exitT.clamp(0.0, 1.0);
+              return Opacity(
+                opacity: 0.92 + 0.08 * t,
+                child: Transform.scale(
+                  scale: 0.985 + 0.015 * t,
+                  child: child,
+                ),
+              );
             },
           ),
-        ),
-      ],
+          Positioned.fill(
+            child: HagzySplashOverlay(
+              arabic: arabic,
+              onExitProgress: (progress) {
+                _splashExitProgress.value = progress;
+              },
+              onDismiss: () {
+                _splashExitProgress.value = 1.0;
+                if (mounted) setState(() => _showSplash = false);
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -7108,7 +7154,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                                     }),
                             icon: Icon(Icons.phone_iphone_rounded,
                                 size: 20,
-                                color: kDarkMode.value ? kVolt : kObsidian),
+                                color: kDarkMode.value ? kBrandAccent : kObsidian),
                             label: Text(
                               localized(ar, 'Continue with Email or Phone OTP', 'تسجيل الدخول بالهاتف أو البريد'),
                               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
@@ -7448,6 +7494,7 @@ class _DesktopTopNavTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = [
+      (Icons.home_rounded, localized(arabic, 'Home', 'الرئيسية'), 0),
       (Icons.explore_rounded, localized(arabic, 'Explore', 'استكشف'), 0),
       (
         Icons.calendar_month_rounded,
@@ -7458,7 +7505,7 @@ class _DesktopTopNavTabs extends StatelessWidget {
     ];
 
     return SizedBox(
-      width: 360,
+      width: 440,
       height: 44,
       child: HagzySlidingSelector(
         padding: const EdgeInsets.all(3),

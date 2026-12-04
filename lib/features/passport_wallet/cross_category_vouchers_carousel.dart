@@ -43,7 +43,7 @@ class CrossCategoryVouchersCarousel extends StatelessWidget {
       discountLabel: '20% OFF',
       unlockedByDescription: 'Unlocked by 5+ study hours in Workspaces',
       icon: Icons.sports_esports_rounded,
-      color: Color(0xFF10B981),
+      color: Color(0xFFE8381C),
     ),
     CrossCategoryVoucher(
       id: 'v_barber_sports',
@@ -52,7 +52,7 @@ class CrossCategoryVouchersCarousel extends StatelessWidget {
       discountLabel: '50 EGP OFF',
       unlockedByDescription: 'Unlocked by booking a Padel or Football match',
       icon: Icons.content_cut_rounded,
-      color: Color(0xFF0F766E),
+      color: Color(0xFF1D6F48),
     ),
     CrossCategoryVoucher(
       id: 'v_escape_billiards',

@@ -429,7 +429,7 @@ class HagzyKpiCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark =
         Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
-    final accentColor = accent ?? (isDark ? kVolt : kGreenDark);
+    final accentColor = accent ?? (isDark ? kBrandAccent : kGreenDark);
 
     return HagzySurfaceCard(
       onTap: onTap,
@@ -1325,7 +1325,7 @@ class HagzyRevenueBarChart extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: entries.map((entry) {
         final fraction = (entry.value / safeMax).clamp(0.05, 1.0);
-        final barColor = entry.color ?? (isDark ? kVolt : kObsidian);
+        final barColor = entry.color ?? (isDark ? kBrandAccent : kObsidian);
         return Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Column(

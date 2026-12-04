@@ -60,17 +60,17 @@ void main() {
     await tester.tap(find.text('POS timeline'));
     await tester.pumpAndSettle();
 
-    // Verify Title text is rendered with Colors.white
+    // Verify Title text is rendered with warm ivory kInk
     final titleFinder = find.text('New Booking for Salon Nader');
     expect(titleFinder, findsOneWidget);
     final titleWidget = tester.widget<Text>(titleFinder);
-    expect(titleWidget.style?.color, Colors.white);
+    expect(titleWidget.style?.color, kInk);
 
-    // Verify Subtitle text is rendered with light slate Color(0xFF94A3B8)
+    // Verify Subtitle text is rendered with warm muted kMuted
     final subtitleFinder = find.text('Omar Khatab booked VIP Chair 1');
     expect(subtitleFinder, findsOneWidget);
     final subtitleWidget = tester.widget<Text>(subtitleFinder);
-    expect(subtitleWidget.style?.color, const Color(0xFF94A3B8));
+    expect(subtitleWidget.style?.color, kMuted);
   });
 
   testWidgets('New Booking Alerts card renders light theme with visible contrast in light mode',
@@ -113,16 +113,16 @@ void main() {
     await tester.tap(find.text('POS timeline'));
     await tester.pumpAndSettle();
 
-    // Verify Title text is rendered with dark ink Color(0xFF0F172A)
+    // Verify Title text is rendered with deep espresso ink kInk
     final titleFinder = find.text('New Booking for Padel');
     expect(titleFinder, findsOneWidget);
     final titleWidget = tester.widget<Text>(titleFinder);
-    expect(titleWidget.style?.color, const Color(0xFF0F172A));
+    expect(titleWidget.style?.color, kInk);
 
-    // Verify Subtitle text is rendered with dark slate Color(0xFF334155)
+    // Verify Subtitle text is rendered with warm muted kMuted
     final subtitleFinder = find.text('Ahmed booked Court 1');
     expect(subtitleFinder, findsOneWidget);
     final subtitleWidget = tester.widget<Text>(subtitleFinder);
-    expect(subtitleWidget.style?.color, const Color(0xFF334155));
+    expect(subtitleWidget.style?.color, kMuted);
   });
 }

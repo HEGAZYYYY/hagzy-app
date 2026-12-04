@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/models/models_v2.dart';
+import '../../theme/hagzy_theme.dart';
 import '../../widgets/common_widgets.dart';
 
 String resolveVenueBookingUrl(String venueId) {
@@ -82,7 +83,7 @@ class QrStandeeGenerator extends StatelessWidget {
                     Text(
                       'HAGZY • حِجْزِي',
                       style: TextStyle(
-                        color: Color(0xFF0B131E),
+                        color: kObsidian,
                         fontWeight: FontWeight.w900,
                         fontSize: 17,
                         letterSpacing: 0,

@@ -3560,7 +3560,7 @@ app.get('/api/bookings/:id', (req, res) => {
   if (b.status === 'confirmed' || b.confirmed) {
     markBookingConfirmed(b);
   }
-  const { phone, email, customerPhone, ownerId, paymentReference, ...safe } = b;
+  const { phone, email, customerPhone, ownerId, paymentReference, ...safe } = attachBookingQrMeta(b);
   return res.json({ success: true, booking: safe });
 });
 
@@ -3843,7 +3843,7 @@ app.post('/api/bookings/:id/payment-proof', optionalAuth, (req, res) => {
   }
   saveDb(db);
   syncBookingToFirebase(booking);
-  return res.json({ success: true, booking });
+  return res.json({ success: true, booking: attachBookingQrMeta(booking) });
 });
 
 // Fawry Reference Number Generation

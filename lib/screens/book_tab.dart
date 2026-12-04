@@ -22,6 +22,18 @@ class BookTab extends StatefulWidget {
     this.onAddReview,
     this.onAreaChanged,
     this.onRefresh,
+    this.onMapViewChanged,
+    this.customerName = '',
+    this.isSignedIn = false,
+    this.walletBalance,
+    this.onOpenBookings,
+    this.onChoosePayment,
+    this.initialCategory,
+    this.initialOpenMap = false,
+    this.focusSearchNonce = 0,
+    this.navigationNonce = 0,
+    this.embeddedInShell = false,
+    this.isLoadingVenues = false,
   });
 
   final List<Venue> venues;
@@ -40,6 +52,26 @@ class BookTab extends StatefulWidget {
 
   /// Pull-to-refresh callback for syncing venues and bookings from the network.
   final Future<void> Function()? onRefresh;
+
+  /// Notifies the app shell when the interactive Map View opens or closes so
+  /// horizontal tab swiping never fights with 2D map panning.
+  final ValueChanged<bool>? onMapViewChanged;
+
+  /// Optional signed-in customer context for the Smart Concierge Home header
+  /// and contextual Next Up / Pending Hold pass strip.
+  final String customerName;
+  final bool isSignedIn;
+  final double? walletBalance;
+  final VoidCallback? onOpenBookings;
+  final Future<void> Function(Booking booking)? onChoosePayment;
+
+  /// Handoff parameters from HomeTab when jumping directly into Explore.
+  final VenueType? initialCategory;
+  final bool initialOpenMap;
+  final int focusSearchNonce;
+  final int navigationNonce;
+  final bool embeddedInShell;
+  final bool isLoadingVenues;
 
   @override
   State<BookTab> createState() => _BookTabState();
@@ -72,6 +104,7 @@ class _BookTabState extends State<BookTab> {
   bool _escapeGroupConfirmed = false;
   int _sportsDurationMinutes = 60;
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _bookingSectionKey = GlobalKey();
   final GlobalKey _spaceStepKey = GlobalKey();
@@ -83,19 +116,26 @@ class _BookTabState extends State<BookTab> {
   @override
   void initState() {
     super.initState();
+    _type = widget.initialCategory;
+    _showMapView = widget.initialOpenMap;
     if (widget.currentArea != null && widget.currentArea!.isNotEmpty) {
       _area = widget.currentArea!;
     }
     _loadCustomerPreferences();
     // Contextual GPS: location permission is requested on tap of "Map & Near Me" or location button rather than interrupting app launch.
-    if (widget.initialVenueId != null) {
+    if (widget.initialVenueId != null || widget.focusSearchNonce > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        final initialVenue = widget.venues
-            .where((v) => v.id == widget.initialVenueId)
-            .firstOrNull;
-        if (initialVenue != null) {
-          _selectVenue(initialVenue, toggleIfSame: false);
+        if (widget.initialVenueId != null) {
+          final initialVenue = widget.venues
+              .where((v) => v.id == widget.initialVenueId)
+              .firstOrNull;
+          if (initialVenue != null) {
+            _selectVenue(initialVenue, toggleIfSame: false);
+          }
+        }
+        if (widget.focusSearchNonce > 0) {
+          _searchFocusNode.requestFocus();
         }
       });
     }
@@ -109,7 +149,34 @@ class _BookTabState extends State<BookTab> {
         widget.currentArea != _area) {
       _area = widget.currentArea!;
     }
-    if (widget.initialVenueId != null &&
+    if (widget.navigationNonce != oldWidget.navigationNonce) {
+      final nextMap = widget.initialOpenMap;
+      setState(() {
+        _type = widget.initialCategory;
+        _subCategory = null;
+        _showMapView = nextMap;
+        if (widget.initialVenueId == null) {
+          _venueId = null;
+          _itemId = null;
+          _selectedStart = null;
+        }
+      });
+      if (nextMap != oldWidget.initialOpenMap) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onMapViewChanged?.call(nextMap);
+        });
+      }
+      if (widget.initialVenueId != null) {
+        final targetVenue = widget.venues
+            .where((v) => v.id == widget.initialVenueId)
+            .firstOrNull;
+        if (targetVenue != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _selectVenue(targetVenue, toggleIfSame: false);
+          });
+        }
+      }
+    } else if (widget.initialVenueId != null &&
         widget.initialVenueId != oldWidget.initialVenueId) {
       final targetVenue = widget.venues
           .where((v) => v.id == widget.initialVenueId)
@@ -118,11 +185,18 @@ class _BookTabState extends State<BookTab> {
         _selectVenue(targetVenue, toggleIfSame: false);
       }
     }
+    if (widget.focusSearchNonce != oldWidget.focusSearchNonce &&
+        widget.focusSearchNonce > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocusNode.requestFocus();
+      });
+    }
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -931,7 +1005,14 @@ class _BookTabState extends State<BookTab> {
         'الشيخ زايد'
       ],
       'Alexandria': ['alex', 'اسكندرية'],
-      'Kafr El Sheikh': ['kafr el sheikh', 'كفر الشيخ'],
+      'Kafr El Sheikh': [
+        'kafr el sheikh',
+        'kafr el-sheikh',
+        'kafrelsheikh',
+        'kafrelshiekh',
+        'kafr elshiekh',
+        'كفر الشيخ',
+      ],
     };
     return (aliases[_area] ?? const <String>[]).any((alias) =>
         normalized.contains(alias.toLowerCase()) || location.contains(alias));
@@ -1022,6 +1103,7 @@ class _BookTabState extends State<BookTab> {
 
     final searchFieldWidget = TextField(
       controller: _searchController,
+      focusNode: _searchFocusNode,
       style: TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w600,
@@ -1040,7 +1122,7 @@ class _BookTabState extends State<BookTab> {
         ),
         prefixIcon: Icon(
           Icons.search_rounded,
-          color: kDarkMode.value ? kVolt : kObsidian,
+          color: kDarkMode.value ? kBrandAccent : kObsidian,
           size: 20,
         ),
         suffixIcon: _query.isEmpty
@@ -1122,7 +1204,7 @@ class _BookTabState extends State<BookTab> {
         icon: Icons.grid_view_rounded,
         isSelected: _type == null,
         gradient: const [kObsidian, kObsidianSoft],
-        glowColor: kVolt,
+        glowColor: kBrandAccent,
         count: areaVenues.length,
         arabic: widget.arabic,
         onTap: () => _selectCategory(null),
@@ -1133,7 +1215,7 @@ class _BookTabState extends State<BookTab> {
         icon: Icons.sports_soccer_rounded,
         isSelected: _type == VenueType.sports,
         gradient: const [kObsidian, kObsidianSoft],
-        glowColor: kVolt,
+        glowColor: kBrandAccent,
         count: areaVenues.where((v) => v.type == VenueType.sports).length,
         arabic: widget.arabic,
         onTap: () => _selectCategory(VenueType.sports),
@@ -1144,7 +1226,7 @@ class _BookTabState extends State<BookTab> {
         icon: Icons.content_cut_rounded,
         isSelected: _type == VenueType.salon,
         gradient: const [kObsidian, kObsidianSoft],
-        glowColor: kVolt,
+        glowColor: kBrandAccent,
         count: areaVenues.where((v) => v.type == VenueType.salon).length,
         arabic: widget.arabic,
         onTap: () => _selectCategory(VenueType.salon),
@@ -1156,7 +1238,7 @@ class _BookTabState extends State<BookTab> {
         icon: Icons.sports_esports_rounded,
         isSelected: _type == VenueType.lounge,
         gradient: const [kObsidian, kObsidianSoft],
-        glowColor: kVolt,
+        glowColor: kBrandAccent,
         count: areaVenues.where((v) => v.type == VenueType.lounge).length,
         arabic: widget.arabic,
         onTap: () => _selectCategory(VenueType.lounge),
@@ -1167,7 +1249,7 @@ class _BookTabState extends State<BookTab> {
         icon: Icons.workspaces_rounded,
         isSelected: _type == VenueType.workspace,
         gradient: const [kObsidian, kObsidianSoft],
-        glowColor: kVolt,
+        glowColor: kBrandAccent,
         count: areaVenues.where((v) => v.type == VenueType.workspace).length,
         arabic: widget.arabic,
         onTap: () => _selectCategory(VenueType.workspace),
@@ -1206,8 +1288,47 @@ class _BookTabState extends State<BookTab> {
         venueCount: areaVenues.length,
         type: _type,
         arabic: widget.arabic,
+        customerName: widget.customerName,
+        isSignedIn: widget.isSignedIn,
+        walletBalance: widget.walletBalance,
+        onWalletTap: widget.onOpenBookings,
       ),
     );
+
+    final now = DateTime.now();
+    Booking? priorityBooking;
+    bool priorityIsPending = false;
+    if (_type == null && _query.trim().isEmpty && widget.bookings.isNotEmpty) {
+      final pendingHolds = widget.bookings
+          .where((b) =>
+              !b.cancelled &&
+              !b.isConfirmed &&
+              b.status == 'pending_payment' &&
+              (b.holdExpiresAt == null || b.holdExpiresAt!.isAfter(now)))
+          .toList()
+        ..sort((a, b) => a.startsAt.compareTo(b.startsAt));
+      if (pendingHolds.isNotEmpty) {
+        priorityBooking = pendingHolds.first;
+        priorityIsPending = true;
+      } else {
+        final upcomingConfirmed = widget.bookings
+            .where((b) =>
+                !b.cancelled &&
+                b.isConfirmed &&
+                b.startsAt.isAfter(now.subtract(const Duration(minutes: 45))))
+            .toList()
+          ..sort((a, b) => a.startsAt.compareTo(b.startsAt));
+        if (upcomingConfirmed.isNotEmpty) {
+          priorityBooking = upcomingConfirmed.first;
+          priorityIsPending = false;
+        }
+      }
+    }
+    final priorityVenue = priorityBooking == null
+        ? null
+        : widget.venues
+            .where((v) => v.id == priorityBooking!.venueId)
+            .firstOrNull;
 
     final feed = ListView(
       // ignore: deprecated_member_use
@@ -1221,9 +1342,85 @@ class _BookTabState extends State<BookTab> {
         isWide ? 52 : 104,
       ),
       children: [
-        // 1. Clean Consumer Header + Location/Search + Category Strip
-        heroWidget,
-        SizedBox(height: isWide ? 8 : 10),
+        // 1. Explore Header (concise when embedded in 4-tab shell; full concierge hero standalone)
+        if (!widget.embeddedInShell) ...[
+          heroWidget,
+          if (priorityBooking != null) ...[
+            const SizedBox(height: 10),
+            HagzyReveal(
+              index: 0,
+              slideOffset: const Offset(0, 6),
+              child: _SmartConciergeBookingBanner(
+                booking: priorityBooking,
+                venueName: priorityVenue?.name ??
+                    localized(widget.arabic, 'Your Reservation', 'حجزك'),
+                isPendingPayment: priorityIsPending,
+                arabic: widget.arabic,
+                onPrimaryTap: () {
+                  if (priorityIsPending && widget.onChoosePayment != null) {
+                    widget.onChoosePayment!(priorityBooking!);
+                  } else {
+                    widget.onOpenBookings?.call();
+                  }
+                },
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+        ] else ...[
+          Builder(
+            builder: (context) {
+              final (shellTitle, shellSubtitle) = switch (_type) {
+                VenueType.sports => (
+                    localized(widget.arabic, 'Sports & Courts', 'ملاعب ورياضة'),
+                    localized(
+                        widget.arabic,
+                        'Padel courts, football pitches & instant holds',
+                        'ملاعب بادل وكرة قدم بتثبيت فوري'),
+                  ),
+                VenueType.salon => (
+                    localized(widget.arabic, 'Grooming & Barbershops',
+                        'حلاقة وعناية وصالونات'),
+                    localized(
+                        widget.arabic,
+                        'Barbershops & salons with instant appointments',
+                        'صالونات حلاقة وعناية بحجز فوري'),
+                  ),
+                VenueType.lounge => (
+                    localized(widget.arabic, 'Entertainment & Lounges',
+                        'ترفيه وألعاب وكافيهات'),
+                    localized(
+                        widget.arabic,
+                        'PS5 rooms, billiards, ping pong & escape rooms',
+                        'غرف بلايستيشن وبلياردو وغرف هروب'),
+                  ),
+                VenueType.workspace => (
+                    localized(widget.arabic, 'Workspaces & Study',
+                        'مساحات عمل ومذاكرة'),
+                    localized(
+                        widget.arabic,
+                        'Focus desks, private pods & meeting rooms',
+                        'مكاتب هادئة، غرف اجتماعات ومساحات عمل مشتركة'),
+                  ),
+                null => (
+                    localized(widget.arabic, 'Explore Venues', 'استكشف الأماكن'),
+                    localized(
+                      widget.arabic,
+                      '${areaVenues.length} ${areaVenues.length == 1 ? 'place' : 'places'} in ${governorateName(_area, widget.arabic)}',
+                      '${areaVenues.length} مكان متاح في ${governorateName(_area, widget.arabic)}',
+                    ),
+                  ),
+              };
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: SectionHeading(
+                  title: shellTitle,
+                  subtitle: shellSubtitle,
+                ),
+              );
+            },
+          ),
+        ],
         unifiedCommandConsole,
         if (isWide) ...[
           desktopCategoryMatrix,
@@ -1447,7 +1644,11 @@ class _BookTabState extends State<BookTab> {
                     icon: Icons.map_outlined,
                     label: localized(widget.arabic, 'Map & Near Me',
                         'على الخريطة وقريب مني'),
-                    onTap: () => setState(() => _showMapView = !_showMapView),
+                    onTap: () {
+                      final next = !_showMapView;
+                      setState(() => _showMapView = next);
+                      widget.onMapViewChanged?.call(next);
+                    },
                   ),
                   const SizedBox(width: 8),
                   CustomPill(
@@ -1497,7 +1698,13 @@ class _BookTabState extends State<BookTab> {
           ),
           const SizedBox(height: 16),
         ],
-        if (matchingVenues.isEmpty)
+        if (widget.isLoadingVenues && widget.venues.isEmpty) ...[
+          const SizedBox(height: 8),
+          for (var i = 0; i < 3; i++) ...[
+            if (i > 0) const SizedBox(height: 12),
+            const HagzyVenueSkeletonCard(),
+          ],
+        ] else if (matchingVenues.isEmpty)
           EmptyCard(
             icon: _favoritesOnly
                 ? Icons.favorite_border_rounded
@@ -1553,95 +1760,103 @@ class _BookTabState extends State<BookTab> {
                 'Explore All Egypt Governorates',
                 'استكشف كل محافظات مصر'),
           )
-        else ...[
-          if (_type != null) ...[
-            _buildActiveCategoryFilterBanner(),
-            ..._buildResponsiveVenueCollection(
-              matchingVenues,
-              venue,
-              item,
-              estimatedMinutes,
-              isWide: isWide,
-            ),
-          ] else ...[
-            ..._buildCategorizedVenues(
-              matchingVenues,
-              venue,
-              item,
-              estimatedMinutes,
-              isWide: isWide,
-            ),
-          ],
-          const SizedBox(height: 24),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 28),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  color: kPanel,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: kBorder),
-                  boxShadow: [
-                    BoxShadow(
-                      color: kInk.withValues(alpha: 0.03),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.location_on_rounded,
-                      size: 15,
-                      color: kGreen,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text.rich(
-                        TextSpan(
-                          style: TextStyle(
-                            color: kMuted,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: widget.arabic ? 0 : 0.2,
+        else
+          HagzyTabSlideTransition(
+            contentKey:
+                '${_type?.name ?? 'all'}_${_subCategory ?? 'all'}_${_favoritesOnly}_${_openNowOnly}_${_sortByPrice}_${_area}_${_query.trim()}',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_type != null) ...[
+                  _buildActiveCategoryFilterBanner(),
+                  ..._buildResponsiveVenueCollection(
+                    matchingVenues,
+                    venue,
+                    item,
+                    estimatedMinutes,
+                    isWide: isWide,
+                  ),
+                ] else ...[
+                  ..._buildCategorizedVenues(
+                    matchingVenues,
+                    venue,
+                    item,
+                    estimatedMinutes,
+                    isWide: isWide,
+                  ),
+                ],
+                const SizedBox(height: 24),
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 28),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: kPanel,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: kBorder),
+                        boxShadow: [
+                          BoxShadow(
+                            color: kInk.withValues(alpha: 0.03),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
                           ),
-                          children: [
-                            TextSpan(
-                              text: localized(
-                                widget.arabic,
-                                'Made with ',
-                                'صُنع بـ ',
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.location_on_rounded,
+                            size: 15,
+                            color: kGreen,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text.rich(
+                              TextSpan(
+                                style: TextStyle(
+                                  color: kMuted,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: widget.arabic ? 0 : 0.2,
+                                ),
+                                children: [
+                                  TextSpan(
+                                    text: localized(
+                                      widget.arabic,
+                                      'Made with ',
+                                      'صُنع بـ ',
+                                    ),
+                                  ),
+                                  const WidgetSpan(
+                                    alignment: PlaceholderAlignment.middle,
+                                    child: Icon(
+                                      Icons.favorite_rounded,
+                                      size: 13,
+                                      color: Color(0xFFE11D48),
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: localized(
+                                      widget.arabic,
+                                      ' in Kafr El-Sheikh',
+                                      ' في كفر الشيخ',
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            const WidgetSpan(
-                              alignment: PlaceholderAlignment.middle,
-                              child: Icon(
-                                Icons.favorite_rounded,
-                                size: 13,
-                                color: Color(0xFFE11D48),
-                              ),
-                            ),
-                            TextSpan(
-                              text: localized(
-                                widget.arabic,
-                                ' in Kafr El-Sheikh',
-                                ' في كفر الشيخ',
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
-        ],
       ],
     );
     if (widget.onRefresh != null) {
@@ -1685,10 +1900,10 @@ class _BookTabState extends State<BookTab> {
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151713) : kObsidian,
+        color: isDark ? const Color(0xFF1C1A18) : kObsidian,
         borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
         border: Border.all(
-          color: kVolt.withValues(alpha: isDark ? 0.45 : 0.30),
+          color: kBrandAccent.withValues(alpha: isDark ? 0.45 : 0.30),
           width: 1.1,
         ),
       ),
@@ -1724,15 +1939,15 @@ class _BookTabState extends State<BookTab> {
                     '/',
                     style: hagzyMonoStyle(
                       fontSize: 12,
-                      color: kVolt,
+                      color: kBrandAccent,
                     ),
                   ),
                   const SizedBox(width: 6),
                   HagzyMonoTag(
                     label: activeSubDef.title(widget.arabic),
-                    backgroundColor: const Color(0xFF1F2028),
-                    foregroundColor: kVolt,
-                    borderColor: kVolt.withValues(alpha: 0.35),
+                    backgroundColor: const Color(0xFF24211E),
+                    foregroundColor: kBrandAccent,
+                    borderColor: kBrandAccent.withValues(alpha: 0.35),
                   ),
                 ],
               ],
@@ -1765,7 +1980,7 @@ class _BookTabState extends State<BookTab> {
                   Icon(
                     Icons.close_rounded,
                     size: 14,
-                    color: kVolt,
+                    color: kBrandAccent,
                   ),
                 ],
               ),
@@ -1863,13 +2078,13 @@ class _BookTabState extends State<BookTab> {
         color: kPanel,
         borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
         border: Border.all(
-          color: isDark ? kVolt.withValues(alpha: 0.40) : kBorderStrong,
+          color: isDark ? kBrandAccent.withValues(alpha: 0.40) : kBorderStrong,
           width: 1.1,
         ),
       ),
       child: Row(
         children: [
-          Icon(def.icon, size: 16, color: isDark ? kVolt : kObsidian),
+          Icon(def.icon, size: 16, color: isDark ? kBrandAccent : kObsidian),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -2201,7 +2416,7 @@ class _BookTabState extends State<BookTab> {
             decoration: const BoxDecoration(
               color: kObsidian,
               border: Border(
-                bottom: BorderSide(color: Color(0xFF26262F)),
+                bottom: BorderSide(color: Color(0xFF2E2A25)),
               ),
             ),
             child: Row(
@@ -2248,22 +2463,15 @@ class _BookTabState extends State<BookTab> {
                     ],
                   ),
                 ),
-                IconButton(
+                HagzySpringFavoriteButton(
+                  isFavorite: _favoriteIds.contains(venue.id),
+                  overlayStyle: true,
                   tooltip: _favoriteIds.contains(venue.id)
                       ? localized(widget.arabic, 'Remove from Saved',
                           'إزالة من المفضلة')
                       : localized(
                           widget.arabic, 'Save Venue', 'حفظ في المفضلة'),
                   onPressed: () => _toggleFavorite(venue),
-                  icon: Icon(
-                    _favoriteIds.contains(venue.id)
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    color: _favoriteIds.contains(venue.id)
-                        ? kSignal
-                        : Colors.white.withValues(alpha: 0.72),
-                    size: 20,
-                  ),
                 ),
                 const SizedBox(width: 4),
                 TextButton.icon(
@@ -2572,9 +2780,9 @@ class _BookTabState extends State<BookTab> {
                                               child: Container(
                                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                                 decoration: BoxDecoration(
-                                                  color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                                                  color: kSurfaceSubtle,
                                                   borderRadius: BorderRadius.circular(10),
-                                                  border: Border.all(color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1)),
+                                                  border: Border.all(color: kBorder),
                                                 ),
                                                 child: Row(
                                                   mainAxisSize: MainAxisSize.min,
@@ -2668,7 +2876,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 13,
                                                               fontWeight: FontWeight.w700,
-                                                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                                              color: kInk,
                                                             ),
                                                           ),
                                                         ],
@@ -2715,7 +2923,7 @@ class _BookTabState extends State<BookTab> {
                                                         style: TextStyle(
                                                           fontSize: 13,
                                                           fontWeight: FontWeight.w800,
-                                                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                                          color: kInk,
                                                         ),
                                                       ),
                                                       Text(
@@ -2737,19 +2945,13 @@ class _BookTabState extends State<BookTab> {
                                           Container(
                                             padding: const EdgeInsets.all(16),
                                             decoration: BoxDecoration(
-                                              color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                                              color: kPanel,
                                               borderRadius: BorderRadius.circular(18),
                                               border: Border.all(
-                                                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                                                color: kBorder,
                                                 width: 1.2,
                                               ),
-                                              boxShadow: [
-                                                BoxShadow(
-                                                  color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
-                                                  blurRadius: 10,
-                                                  offset: const Offset(0, 4),
-                                                ),
-                                              ],
+                                              boxShadow: HagzyTheme.subtleShadow,
                                             ),
                                             child: Column(
                                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2774,7 +2976,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 16,
                                                               fontWeight: FontWeight.w900,
-                                                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                                              color: kInk,
                                                             ),
                                                           ),
                                                           Text(
@@ -2785,7 +2987,7 @@ class _BookTabState extends State<BookTab> {
                                                             ),
                                                             style: TextStyle(
                                                               fontSize: 12,
-                                                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                                              color: kMuted,
                                                               fontWeight: FontWeight.w600,
                                                             ),
                                                           ),
@@ -2815,10 +3017,10 @@ class _BookTabState extends State<BookTab> {
                                                 Container(
                                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                                   decoration: BoxDecoration(
-                                                    color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                                                    color: kSurfaceSubtle,
                                                     borderRadius: BorderRadius.circular(14),
                                                     border: Border.all(
-                                                      color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                                                      color: kBorder,
                                                     ),
                                                   ),
                                                   child: Row(
@@ -2833,9 +3035,7 @@ class _BookTabState extends State<BookTab> {
                                                               }
                                                             : null,
                                                         icon: const Icon(Icons.remove_circle_outline_rounded, size: 28),
-                                                        color: _headcount > minCap
-                                                            ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                                            : (isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1)),
+                                                        color: _headcount > minCap ? kInk : kBorderStrong,
                                                         tooltip: localized(widget.arabic, 'Decrease', 'تقليل'),
                                                       ),
                                                       Column(
@@ -2845,7 +3045,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 20,
                                                               fontWeight: FontWeight.w900,
-                                                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                                              color: kInk,
                                                             ),
                                                           ),
                                                           Text(
@@ -2867,9 +3067,7 @@ class _BookTabState extends State<BookTab> {
                                                               }
                                                             : null,
                                                         icon: const Icon(Icons.add_circle_outline_rounded, size: 28),
-                                                        color: _headcount < maxCap
-                                                            ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                                            : (isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1)),
+                                                        color: _headcount < maxCap ? kInk : kBorderStrong,
                                                         tooltip: localized(widget.arabic, 'Increase', 'زيادة'),
                                                       ),
                                                     ],
@@ -2891,18 +3089,14 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontWeight: isSel ? FontWeight.w900 : FontWeight.w700,
                                                               fontSize: 13,
-                                                              color: isSel
-                                                                  ? Colors.white
-                                                                  : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+                                                              color: isSel ? Colors.white : kInk,
                                                             ),
                                                           ),
                                                           selected: isSel,
                                                           selectedColor: kGreen,
-                                                          backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+                                                          backgroundColor: kSurfaceSubtle,
                                                           side: BorderSide(
-                                                            color: isSel
-                                                                ? kGreen
-                                                                : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+                                                            color: isSel ? kGreen : kBorder,
                                                           ),
                                                           shape: RoundedRectangleBorder(
                                                             borderRadius: BorderRadius.circular(10),
@@ -2929,13 +3123,11 @@ class _BookTabState extends State<BookTab> {
                                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                                         decoration: BoxDecoration(
                                                           color: isActiveTier
-                                                              ? (isDark ? kGreen.withValues(alpha: 0.22) : const Color(0xFFDCFCE7))
-                                                              : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC)),
+                                                              ? kSuccess.withValues(alpha: isDark ? 0.22 : 0.12)
+                                                              : kSurfaceSubtle,
                                                           borderRadius: BorderRadius.circular(10),
                                                           border: Border.all(
-                                                            color: isActiveTier
-                                                                ? kGreen
-                                                                : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+                                                            color: isActiveTier ? kGreen : kBorder,
                                                             width: isActiveTier ? 1.5 : 1,
                                                           ),
                                                         ),
@@ -2953,7 +3145,7 @@ class _BookTabState extends State<BookTab> {
                                                                 fontWeight: isActiveTier ? FontWeight.w800 : FontWeight.w600,
                                                                 color: isActiveTier
                                                                     ? (isDark ? kGreenLight : kGreenDark)
-                                                                    : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+                                                                    : kMuted,
                                                               ),
                                                             ),
                                                           ],
@@ -2967,10 +3159,10 @@ class _BookTabState extends State<BookTab> {
                                                 Container(
                                                   padding: const EdgeInsets.all(12),
                                                   decoration: BoxDecoration(
-                                                    color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                                                    color: kSurfaceSubtle,
                                                     borderRadius: BorderRadius.circular(12),
                                                     border: Border.all(
-                                                      color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                                                      color: kBorder,
                                                     ),
                                                   ),
                                                   child: Column(
@@ -2983,7 +3175,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 12.5,
                                                               fontWeight: FontWeight.w700,
-                                                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                                              color: kMuted,
                                                             ),
                                                           ),
                                                           Text(
@@ -3005,7 +3197,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 12.5,
                                                               fontWeight: FontWeight.w700,
-                                                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                                              color: kMuted,
                                                             ),
                                                           ),
                                                           Text(
@@ -3013,7 +3205,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 15,
                                                               fontWeight: FontWeight.w900,
-                                                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                                              color: kInk,
                                                             ),
                                                           ),
                                                         ],
@@ -3027,7 +3219,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 12,
                                                               fontWeight: FontWeight.w600,
-                                                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                                              color: kMuted,
                                                             ),
                                                           ),
                                                           Text(
@@ -3178,14 +3370,14 @@ class _BookTabState extends State<BookTab> {
                                                       style: TextStyle(
                                                         fontSize: 16,
                                                         fontWeight: FontWeight.w900,
-                                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                                        color: kInk,
                                                       ),
                                                     ),
                                                     Text(
                                                       localized(widget.arabic, 'How long is your match or training session?', 'كم مدة الماتش أو التمرين؟'),
                                                       style: TextStyle(
                                                         fontSize: 12,
-                                                        color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                                        color: kMuted,
                                                         fontWeight: FontWeight.w600,
                                                       ),
                                                     ),
@@ -3208,7 +3400,7 @@ class _BookTabState extends State<BookTab> {
                                                 borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
                                                 border: Border.all(
                                                   color: isSelected
-                                                      ? (isDark ? kVolt : kObsidian)
+                                                      ? (isDark ? kBrandAccent : kObsidian)
                                                       : kBorder,
                                                   width: isSelected ? 1.6 : 1.1,
                                                 ),
@@ -3228,7 +3420,7 @@ class _BookTabState extends State<BookTab> {
                                                         isSelected
                                                             ? Icons.radio_button_checked_rounded
                                                             : Icons.radio_button_off_rounded,
-                                                        color: isSelected ? kVolt : kMuted,
+                                                        color: isSelected ? kBrandAccent : kMuted,
                                                         size: 20,
                                                       ),
                                                       const SizedBox(width: 12),
@@ -3263,7 +3455,7 @@ class _BookTabState extends State<BookTab> {
                                                         style: hagzyMonoStyle(
                                                           fontSize: 13.5,
                                                           fontWeight: FontWeight.w800,
-                                                          color: isSelected ? kVolt : kInk,
+                                                          color: isSelected ? kBrandAccent : kInk,
                                                           arabic: widget.arabic,
                                                         ),
                                                       ),
@@ -3299,7 +3491,7 @@ class _BookTabState extends State<BookTab> {
                                                     style: hagzyMonoStyle(
                                                       fontSize: 16,
                                                       fontWeight: FontWeight.w900,
-                                                      color: isDark ? kVolt : kObsidian,
+                                                      color: isDark ? kBrandAccent : kObsidian,
                                                       arabic: widget.arabic,
                                                     ),
                                                   ),
@@ -3543,7 +3735,7 @@ class _BookTabState extends State<BookTab> {
                                                                           HagzyTokens
                                                                               .radiusMedium),
                                                               border: Border.all(
-                                                                  color: kVolt
+                                                                  color: kBrandAccent
                                                                       .withValues(
                                                                           alpha:
                                                                               0.5)),
@@ -3553,7 +3745,7 @@ class _BookTabState extends State<BookTab> {
                                                                 Icon(
                                                                   Icons
                                                                       .check_circle_rounded,
-                                                                  color: kVolt,
+                                                                  color: kBrandAccent,
                                                                   size: 18,
                                                                 ),
                                                                 const SizedBox(
@@ -4180,7 +4372,7 @@ class ReservationQuote extends StatelessWidget {
                       borderRadius:
                           BorderRadius.circular(HagzyTokens.radiusMedium),
                       border: Border.all(
-                        color: kVolt.withValues(alpha: 0.45),
+                        color: kBrandAccent.withValues(alpha: 0.45),
                       ),
                     ),
                     child: Row(
@@ -4213,7 +4405,7 @@ class ReservationQuote extends StatelessWidget {
                               Text(
                                 formatDateTime(selectedStart!),
                                 style: hagzyMonoStyle(
-                                  color: kVolt,
+                                  color: kBrandAccent,
                                   fontWeight: FontWeight.w800,
                                   fontSize: 12.0,
                                   arabic: arabic,
@@ -4224,7 +4416,7 @@ class ReservationQuote extends StatelessWidget {
                         ),
                         HagzyMonoTag(
                           label: '$estimatedMinutes min',
-                          backgroundColor: const Color(0xFF1A1A22),
+                          backgroundColor: const Color(0xFF24211E),
                           foregroundColor: Colors.white,
                           borderColor: Colors.white.withValues(alpha: 0.16),
                         ),
@@ -4267,13 +4459,13 @@ class ReservationQuote extends StatelessWidget {
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
                   color: isDark
-                      ? kVolt.withValues(alpha: 0.12)
+                      ? kBrandAccent.withValues(alpha: 0.12)
                       : kObsidian,
                   borderRadius:
                       BorderRadius.circular(HagzyTokens.radiusMedium),
                   border: Border.all(
                     color: isDark
-                        ? kVolt.withValues(alpha: 0.35)
+                        ? kBrandAccent.withValues(alpha: 0.35)
                         : kObsidian,
                   ),
                 ),
@@ -4284,7 +4476,7 @@ class ReservationQuote extends StatelessWidget {
                       '${localized(arabic, 'Deposit', 'العربون')} (${formatMoney(venue.depositPercent)}%)',
                       style: hagzyMonoStyle(
                         color: isDark
-                            ? kVolt.withValues(alpha: 0.85)
+                            ? kBrandAccent.withValues(alpha: 0.85)
                             : Colors.white.withValues(alpha: 0.72),
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
@@ -4297,7 +4489,7 @@ class ReservationQuote extends StatelessWidget {
                       child: Text(
                         '${formatMoney(deposit)} ${localized(arabic, 'EGP', 'جنيه')}',
                         style: hagzyMonoStyle(
-                            color: kVolt,
+                            color: kBrandAccent,
                             fontWeight: FontWeight.w900,
                             fontSize: 15,
                             arabic: arabic),
@@ -4312,7 +4504,7 @@ class ReservationQuote extends StatelessWidget {
           Row(
             children: [
               Icon(Icons.verified_user_outlined,
-                  size: 15, color: isDark ? kVolt : kObsidian),
+                  size: 15, color: isDark ? kBrandAccent : kObsidian),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -4627,11 +4819,45 @@ class CustomerHero extends StatelessWidget {
     required this.venueCount,
     required this.type,
     required this.arabic,
+    this.customerName = '',
+    this.isSignedIn = false,
+    this.walletBalance,
+    this.onWalletTap,
   });
 
   final int venueCount;
   final VenueType? type;
   final bool arabic;
+  final String customerName;
+  final bool isSignedIn;
+  final double? walletBalance;
+  final VoidCallback? onWalletTap;
+
+  String? get _resolvedFirstName {
+    if (!isSignedIn) return null;
+    final clean = customerName.trim();
+    if (clean.isEmpty) return null;
+    final lower = clean.toLowerCase();
+    if (lower == 'customer' || lower == 'hagzy member' || lower == 'guest') {
+      return null;
+    }
+    return clean.split(RegExp(r'\s+')).first;
+  }
+
+  String get _defaultHomeTitle {
+    final firstName = _resolvedFirstName;
+    if (firstName == null) {
+      return localized(arabic, 'Book your next spot', 'احجز مكانك في لحظة');
+    }
+    final hour = DateTime.now().hour;
+    if (hour >= 5 && hour < 12) {
+      return arabic ? 'صباح الخير، $firstName' : 'Good morning, $firstName';
+    }
+    if (hour >= 12 && hour < 17) {
+      return arabic ? 'طاب مساؤك، $firstName' : 'Good afternoon, $firstName';
+    }
+    return arabic ? 'مساء الخير، $firstName' : 'Good evening, $firstName';
+  }
 
   (IconData, String, String) get _content => switch (type) {
         VenueType.sports => (
@@ -4660,7 +4886,7 @@ class CustomerHero extends StatelessWidget {
           ),
         null => (
             Icons.explore_rounded,
-            localized(arabic, 'Book your next spot', 'احجز مكانك في لحظة'),
+            _defaultHomeTitle,
             venueCount > 0
                 ? (arabic
                     ? (venueCount == 1
@@ -4676,18 +4902,62 @@ class CustomerHero extends StatelessWidget {
           ),
       };
 
+  Widget? _buildWalletPill() {
+    if (!isSignedIn || walletBalance == null) return null;
+    final pill = Container(
+      key: const Key('concierge_wallet_pill'),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      decoration: BoxDecoration(
+        color: kPanel,
+        borderRadius: BorderRadius.circular(HagzyTokens.radiusFull),
+        border: Border.all(color: kBorder, width: 1.0),
+        boxShadow: HagzyTheme.subtleShadow,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.account_balance_wallet_rounded,
+            size: 15,
+            color: kBrandAccent,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '${formatMoney(walletBalance!)} ${localized(arabic, 'EGP', 'ج.م')}',
+            style: hagzyMonoStyle(
+              color: kInk,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              arabic: arabic,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (onWalletTap == null) return pill;
+    return HagzyTap(
+      scaleDown: 0.95,
+      haptic: HagzyHapticStyle.selection,
+      onTap: onWalletTap,
+      child: pill,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final content = _content;
     final isWide =
         MediaQuery.sizeOf(context).width >= HagzyTokens.breakpointTablet;
+    final walletPill = _buildWalletPill();
 
     return AnimatedSwitcher(
-      duration: HagzyTokens.durationMedium,
+      duration: HagzyMotion.reduced(context)
+          ? Duration.zero
+          : HagzyTokens.durationMedium,
       switchInCurve: HagzyTokens.curveDialogEnter,
       switchOutCurve: Curves.easeInCubic,
       child: Padding(
-        key: ValueKey(type),
+        key: ValueKey('${type?.name ?? 'all'}_$isSignedIn'),
         padding: EdgeInsets.only(top: isWide ? 6 : 2, bottom: isWide ? 2 : 0),
         child: isWide
             ? Row(
@@ -4724,7 +4994,11 @@ class CustomerHero extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 20),
+                  const SizedBox(width: 16),
+                  if (walletPill != null) ...[
+                    walletPill,
+                    const SizedBox(width: 10),
+                  ],
                   Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 7),
@@ -4757,6 +5031,7 @@ class CustomerHero extends StatelessWidget {
                 ],
               )
             : Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
                     child: Column(
@@ -4788,8 +5063,188 @@ class CustomerHero extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (walletPill != null) ...[
+                    const SizedBox(width: 10),
+                    walletPill,
+                  ],
                 ],
               ),
+      ),
+    );
+  }
+}
+
+/// Contextual "Next Up" / "Action Needed" concierge pass shown at the top of
+/// Tab 0 ONLY when the user has a live pending hold or upcoming confirmed
+/// booking — zero clutter for guests or users with no active bookings.
+class _SmartConciergeBookingBanner extends StatelessWidget {
+  const _SmartConciergeBookingBanner({
+    required this.booking,
+    required this.venueName,
+    required this.isPendingPayment,
+    required this.arabic,
+    required this.onPrimaryTap,
+  });
+
+  final Booking booking;
+  final String venueName;
+  final bool isPendingPayment;
+  final bool arabic;
+  final VoidCallback onPrimaryTap;
+
+  String _formatSlotSummary() {
+    final now = DateTime.now();
+    final start = booking.startsAt;
+    final isToday =
+        start.year == now.year && start.month == now.month && start.day == now.day;
+    final tomorrow = now.add(const Duration(days: 1));
+    final isTomorrow = start.year == tomorrow.year &&
+        start.month == tomorrow.month &&
+        start.day == tomorrow.day;
+
+    final hour12 = start.hour % 12 == 0 ? 12 : start.hour % 12;
+    final minStr = start.minute.toString().padLeft(2, '0');
+    final period = start.hour >= 12
+        ? (arabic ? 'م' : 'PM')
+        : (arabic ? 'ص' : 'AM');
+    final timeStr = '$hour12:$minStr $period';
+
+    if (isToday) {
+      return arabic ? 'اليوم · $timeStr' : 'Today · $timeStr';
+    }
+    if (isTomorrow) {
+      return arabic ? 'غداً · $timeStr' : 'Tomorrow · $timeStr';
+    }
+    return '${start.day}/${start.month} · $timeStr';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = kDarkMode.value;
+    final bgColor = isPendingPayment
+        ? (isDark ? const Color(0xFF261A16) : const Color(0xFFFFF7F4))
+        : (isDark ? const Color(0xFF1F1D1A) : kObsidian);
+    final borderColor = isPendingPayment
+        ? kVermilion.withValues(alpha: isDark ? 0.55 : 0.35)
+        : (isDark ? kBorder : kObsidian);
+    final titleColor = isPendingPayment ? kInk : Colors.white;
+    final subColor = isPendingPayment
+        ? kMuted
+        : Colors.white.withValues(alpha: 0.72);
+    final eyebrowColor = isPendingPayment ? kVermilion : kBrandAccent;
+    final btnBg = isPendingPayment ? kVermilion : kBrandAccent;
+    const btnFg = Colors.white;
+
+    return HagzyTap(
+      key: const Key('concierge_booking_banner'),
+      scaleDown: 0.985,
+      haptic: HagzyHapticStyle.selection,
+      onTap: onPrimaryTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(HagzyTokens.radiusLarge),
+          border: Border.all(color: borderColor, width: 1.0),
+          boxShadow: HagzyTheme.subtleShadow,
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: isPendingPayment
+                    ? kVermilion.withValues(alpha: 0.14)
+                    : Colors.white.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
+              ),
+              child: Icon(
+                isPendingPayment
+                    ? Icons.schedule_rounded
+                    : Icons.qr_code_2_rounded,
+                size: 20,
+                color: eyebrowColor,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      LivePulseDot(color: eyebrowColor, size: 6),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          isPendingPayment
+                              ? localized(arabic, 'HOLD ACTIVE · PAY NOW',
+                                  'الحجز معلق · أكمل الدفع')
+                              : localized(arabic, 'NEXT UP · CONFIRMED',
+                                  'حجزك القادم · مؤكد'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: hagzyMonoStyle(
+                            color: eyebrowColor,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            arabic: arabic,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    venueName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: titleColor,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    _formatSlotSummary(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: hagzyMonoStyle(
+                      color: subColor,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      arabic: arabic,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              key: const Key('concierge_booking_action'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: btnBg,
+                borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
+              ),
+              child: Text(
+                isPendingPayment
+                    ? localized(arabic, 'Pay Now', 'ادفع')
+                    : localized(arabic, 'QR Pass', 'تذكرتي'),
+                style: const TextStyle(
+                  color: btnFg,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -5074,7 +5529,10 @@ class VenueBrowseCard extends StatelessWidget {
                       PositionedDirectional(
                         top: 6,
                         end: 6,
-                        child: IconButton(
+                        child: HagzySpringFavoriteButton(
+                          isFavorite: favorite,
+                          overlayStyle: true,
+                          iconSize: 18,
                           tooltip: favorite
                               ? localized(
                                   arabic,
@@ -5082,25 +5540,7 @@ class VenueBrowseCard extends StatelessWidget {
                                   'إزالة من الأماكن المفضلة')
                               : localized(
                                   arabic, 'Save to Favorites', 'حفظ في المفضلة'),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(44, 44),
-                            backgroundColor: favorite
-                                ? kVermilion
-                                : kObsidian.withValues(alpha: 0.68),
-                            foregroundColor: Colors.white,
-                            shape: const CircleBorder(),
-                          ),
-                          onPressed: () {
-                            HagzyHaptics.selection();
-                            onFavorite();
-                          },
-                          icon: Icon(
-                            favorite
-                                ? Icons.favorite_rounded
-                                : Icons.favorite_border_rounded,
-                            color: Colors.white,
-                            size: 18,
-                          ),
+                          onPressed: onFavorite,
                         ),
                       ),
                       // Bottom-Start Availability Pill
@@ -5792,11 +6232,11 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                   Material(
                     color: isDark
                         ? (widget.favorite
-                            ? const Color(0xFFE11D48).withValues(alpha: 0.2)
+                            ? kBrandAccent.withValues(alpha: 0.2)
                             : kSurfaceSubtle)
                         : (widget.favorite
-                            ? const Color(0xFFFFE4E6)
-                            : const Color(0xFFF1F5F9)),
+                            ? kSurfaceTint
+                            : kSurfaceSubtle),
                     shape: const CircleBorder(),
                     child: IconButton(
                       tooltip: widget.favorite
@@ -5809,9 +6249,7 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                         widget.favorite
                             ? Icons.favorite_rounded
                             : Icons.favorite_border_rounded,
-                        color: widget.favorite
-                            ? const Color(0xFFE11D48)
-                            : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                        color: widget.favorite ? kBrandAccent : kInk,
                         size: 20,
                       ),
                     ),
@@ -5943,7 +6381,7 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                         style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 14,
-                            color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A)),
+                            color: kInk),
                       ),
                       const SizedBox(height: 8),
                       ...venue.items.map(
@@ -5972,7 +6410,7 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                                           height: 48,
                                           color: kObsidian,
                                           child: Icon(venue.type.icon,
-                                              color: kVolt, size: 20),
+                                              color: kBrandAccent, size: 20),
                                         ),
                                       )
                                     : Container(
@@ -5980,7 +6418,7 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                                         height: 48,
                                         color: kObsidian,
                                         child: Icon(venue.type.icon,
-                                            color: kVolt, size: 20),
+                                            color: kBrandAccent, size: 20),
                                       ),
                               ),
                               const SizedBox(width: 10),
@@ -6004,7 +6442,7 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                                           '${formatMoney(it.hourlyRate)} ${localized(arabic, 'EGP', 'ج.م')}',
                                           style: hagzyMonoStyle(
                                               fontWeight: FontWeight.w800,
-                                              color: isDark ? kVolt : kObsidian,
+                                              color: isDark ? kBrandAccent : kObsidian,
                                               fontSize: 12.5,
                                               arabic: arabic),
                                         ),
@@ -6554,7 +6992,7 @@ class _CategorySectionHeader extends StatelessWidget {
             width: 4,
             height: 32,
             decoration: BoxDecoration(
-              color: isDark ? kVolt : kObsidian,
+              color: isDark ? kBrandAccent : kObsidian,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -6671,7 +7109,7 @@ class _SubCategoryVisualPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark =
         Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
-    final activeBarColor = isDark ? kVolt : kObsidian;
+    final activeBarColor = isDark ? kBrandAccent : kObsidian;
     return HagzyTap(
       scaleDown: 0.96,
       haptic: HagzyHapticStyle.selection,
@@ -6694,7 +7132,7 @@ class _SubCategoryVisualPill extends StatelessWidget {
                   icon,
                   size: 14,
                   color: isSelected
-                      ? (isDark ? kVolt : kObsidian)
+                      ? (isDark ? kBrandAccent : kObsidian)
                       : kMuted.withValues(alpha: 0.78),
                 ),
                 const SizedBox(width: 6),
@@ -6914,7 +7352,7 @@ class _RoomDetailCardState extends State<_RoomDetailCard> {
                       HagzyMonoTag(
                         label: item.kind,
                         backgroundColor: kSurfaceSubtle,
-                        foregroundColor: isDark ? kVolt : kObsidian,
+                        foregroundColor: isDark ? kBrandAccent : kObsidian,
                         borderColor: kBorder,
                       ),
                   ],
@@ -6957,7 +7395,7 @@ class _RoomDetailCardState extends State<_RoomDetailCard> {
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w800,
-                                color: isDark ? kVolt : kObsidian,
+                                color: isDark ? kBrandAccent : kObsidian,
                               ),
                             ),
                           ],

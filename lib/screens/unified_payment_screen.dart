@@ -672,7 +672,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                 color: kObsidian,
                 borderRadius: BorderRadius.circular(HagzyTokens.radiusLarge),
                 border: Border.all(
-                  color: kVolt.withValues(alpha: 0.35),
+                  color: kBrandAccent.withValues(alpha: 0.35),
                   width: 1.2,
                 ),
                 boxShadow: HagzyTheme.softShadow,
@@ -723,7 +723,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                               child: Text(
                                 '${effectivePayableAmount.toInt()}',
                                 style: hagzyMonoStyle(
-                                  color: kVolt,
+                                  color: kBrandAccent,
                                   fontSize: 32,
                                   fontWeight: FontWeight.w900,
                                   letterSpacing: -1.0,
@@ -975,14 +975,14 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
         Row(
           children: [
             Icon(Icons.lock_clock_rounded,
-                color: isDark ? kVolt : kObsidian, size: 16),
+                color: isDark ? kBrandAccent : kObsidian, size: 16),
             const SizedBox(width: 6),
             Text(
               _localized('15-min slot hold active', 'حجز مؤقت ١٥ دقيقة'),
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w800,
-                color: isDark ? kVolt : kObsidian,
+                color: isDark ? kBrandAccent : kObsidian,
               ),
             ),
           ],
@@ -1359,7 +1359,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
-                    color: kVolt,
+                    color: kBrandAccent,
                     borderRadius:
                         BorderRadius.circular(HagzyTokens.radiusSmall),
                   ),
@@ -1656,7 +1656,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
               color: kObsidian,
               borderRadius: BorderRadius.circular(HagzyTokens.radiusXLarge),
               border: Border.all(
-                color: kVolt.withValues(alpha: 0.45),
+                color: kBrandAccent.withValues(alpha: 0.45),
                 width: 1.3,
               ),
               boxShadow: HagzyTheme.floatingShadow,

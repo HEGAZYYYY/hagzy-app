@@ -274,16 +274,16 @@ class _HagzyMapExplorerState extends State<HagzyMapExplorer> {
           duration: const Duration(milliseconds: 200),
           padding: EdgeInsets.all(isSelected ? 9 : 6),
           decoration: BoxDecoration(
-            color: isSelected ? kVolt : kObsidian,
+            color: isSelected ? kBrandAccent : kObsidian,
             shape: BoxShape.circle,
             border: Border.all(
-              color: isSelected ? kObsidian : kVolt.withValues(alpha: 0.6),
+              color: isSelected ? kObsidian : kBrandAccent.withValues(alpha: 0.6),
               width: isSelected ? 2.4 : 1.5,
             ),
             boxShadow: [
               BoxShadow(
                 color: isSelected
-                    ? kVolt.withValues(alpha: 0.45)
+                    ? kBrandAccent.withValues(alpha: 0.45)
                     : Colors.black.withValues(alpha: 0.35),
                 blurRadius: isSelected ? 12 : 6,
                 offset: const Offset(0, 3),
@@ -304,7 +304,7 @@ class _HagzyMapExplorerState extends State<HagzyMapExplorer> {
             color: isSelected ? kObsidian : kPanel.withValues(alpha: 0.96),
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
-              color: isSelected ? kVolt : kBorder,
+              color: isSelected ? kBrandAccent : kBorder,
               width: isSelected ? 1.4 : 1,
             ),
             boxShadow: HagzyTheme.subtleShadow,
@@ -317,7 +317,7 @@ class _HagzyMapExplorerState extends State<HagzyMapExplorer> {
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: isSelected ? FontWeight.w800 : FontWeight.w700,
-              color: isSelected ? kVolt : kInk,
+              color: isSelected ? kBrandAccent : kInk,
             ),
           ),
         ),
@@ -682,7 +682,7 @@ class _HagzyMapExplorerState extends State<HagzyMapExplorer> {
                     '© OpenStreetMap contributors',
                     style: TextStyle(
                       fontSize: 12.0,
-                      color: Color(0xFF64748B),
+                      color: Color(0xFF6B655C),
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -713,7 +713,7 @@ class _HagzyMapExplorerState extends State<HagzyMapExplorer> {
                             BorderRadius.circular(HagzyTokens.radiusMedium),
                       ),
                       child: Icon(activeVenue.type.icon,
-                          color: kVolt, size: 24),
+                          color: kBrandAccent, size: 24),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -796,7 +796,7 @@ class _HagzyMapExplorerState extends State<HagzyMapExplorer> {
                         onPressed: () => _openDirections(activeVenue),
                         icon: Icon(Icons.directions_rounded,
                             size: 16,
-                            color: kDarkMode.value ? kVolt : kObsidian),
+                            color: kDarkMode.value ? kBrandAccent : kObsidian),
                         label: Text(
                             localized(arabic, 'Directions', 'الاتجاهات')),
                       ),

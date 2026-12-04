@@ -30,13 +30,16 @@ const kPaperCream = Color(0xFFFAF8F4);
 
 // Unified adaptive brand & accent aliases across all screens (WCAG AA in Light & Dark)
 Color get kSignal => kDarkMode.value ? kVermilionBright : kVermilion;
+/// Legacy alias for [kBrandAccent]; prefer [kBrandAccent] in new code.
 Color get kVolt => kDarkMode.value ? kVermilionBright : kVermilion;
+/// Legacy alias for darkened vermilion; prefer [kBrandAccent] or [kError].
 const kVoltMuted = Color(0xFFC42B12);
 Color get kGreen =>
-    kDarkMode.value ? const Color(0xFF4ADE80) : const Color(0xFF157347);
+    kDarkMode.value ? const Color(0xFF4ADE80) : const Color(0xFF1D6F48);
 Color get kGreenDark =>
-    kDarkMode.value ? const Color(0xFF22C55E) : const Color(0xFF166534);
+    kDarkMode.value ? const Color(0xFF22C55E) : const Color(0xFF165B3A);
 const kGreenLight = Color(0xFF86EFAC);
+/// Legacy alias for [kSuccess] / [kInk]; prefer semantic tokens in new code.
 Color get kEmeraldDeep =>
     kDarkMode.value ? const Color(0xFF4ADE80) : const Color(0xFF171614);
 
@@ -51,7 +54,7 @@ Color get kDotGridColor =>
 
 // Semantic Status Hues (WCAG AA compliant in both Light and Dark)
 Color get kGold =>
-    kDarkMode.value ? const Color(0xFFFBBF24) : const Color(0xFFC26A1B);
+    kDarkMode.value ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
 Color get kCobalt =>
     kDarkMode.value ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8);
 Color get kTerracotta =>
@@ -60,7 +63,7 @@ Color get kInfoBlue =>
     kDarkMode.value ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8);
 
 Color get kSuccess =>
-    kDarkMode.value ? const Color(0xFF4ADE80) : const Color(0xFF157347);
+    kDarkMode.value ? const Color(0xFF4ADE80) : const Color(0xFF1D6F48);
 Color get kWarning =>
     kDarkMode.value ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
 Color get kError =>
@@ -731,7 +734,7 @@ class HagzyTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         elevation: 0,
-        backgroundColor: const Color(0xFF0F172A),
+        backgroundColor: const Color(0xFF171614),
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
