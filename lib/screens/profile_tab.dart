@@ -302,8 +302,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                       !signedIn
                           ? localized(
                               arabic,
-                              'Sign in to sync bookings & wallet',
-                              'سجل الدخول لمزامنة الحجوزات والمحفظة',
+                              'Sign in to sync bookings & QR passes',
+                              'سجل الدخول لمزامنة الحجوزات وتذاكر الدخول',
                             )
                           : (widget.customerEmail.isNotEmpty
                               ? widget.customerEmail
@@ -487,20 +487,16 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
               ),
               const Divider(height: 1, indent: 64),
               _SettingTile(
-                icon: Icons.mark_chat_read_rounded,
+                icon: Icons.support_agent_rounded,
                 title: localized(
-                    arabic, 'WhatsApp Booking Updates', 'إشعارات الواتساب'),
+                    arabic, 'Speak with Support', 'تحدث مع الدعم الفني'),
                 subtitle: localized(
                   arabic,
-                  'Instant confirmations & calendar reminders',
-                  'تأكيدات فورية وتذكيرات بالمواعيد',
+                  'Live WhatsApp help, email & booking assistance',
+                  'تواصل مباشر عبر واتساب أو البريد لأي مساعدة',
                 ),
-                trailing: Icon(
-                  Icons.check_circle_rounded,
-                  color: kSuccess,
-                  size: 20,
-                ),
-                onTap: () => _showWhatsAppUpdatesModal(context, arabic),
+                trailing: const HagzyDirectionalChevron(size: 18),
+                onTap: () => _showSupportModal(context, arabic),
               ),
               const Divider(height: 1, indent: 64),
               _SettingTile(
@@ -550,11 +546,10 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
         const SizedBox(width: 10),
         Expanded(
           child: _StatCard(
-            icon: Icons.account_balance_wallet_rounded,
-            title:
-                '${widget.walletBalance.toStringAsFixed(0)} ${localized(arabic, 'EGP', 'ج.م')}',
-            subtitle: localized(arabic, 'Credits', 'الرصيد'),
-            onTap: signedIn ? widget.onViewBookings : widget.onGoToSignIn,
+            icon: Icons.translate_rounded,
+            title: arabic ? 'عربي' : 'English',
+            subtitle: localized(arabic, 'Language', 'اللغة'),
+            onTap: widget.onChangeLanguage,
           ),
         ),
         const SizedBox(width: 10),
@@ -599,8 +594,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                           Text(
                             localized(
                               arabic,
-                              'Sync your reservations, view QR passes & booking credits.',
-                              'زامن حجوزاتك واعرض تذاكر الدخول ورصيد الحجوزات.',
+                              'Sync your reservations & view instant QR passes.',
+                              'زامن حجوزاتك واعرض تذاكر الدخول الفورية.',
                             ),
                             style: TextStyle(fontSize: 12.5, color: kMuted),
                           ),
@@ -624,57 +619,6 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (widget.walletBalance > 0) ...[
-                HagzySurfaceCard(
-                  padding: const EdgeInsets.all(18),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 46,
-                        height: 46,
-                        decoration: BoxDecoration(
-                          color: kSurfaceTint,
-                          borderRadius:
-                              BorderRadius.circular(HagzyTokens.radiusMedium),
-                        ),
-                        child: Icon(
-                          Icons.account_balance_wallet_rounded,
-                          color: kBrandAccent,
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              localized(
-                                  arabic, 'Booking Credits', 'رصيد الحجوزات'),
-                              style: TextStyle(
-                                color: kMuted,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${formatMoney(widget.walletBalance)} ${localized(arabic, 'EGP available', 'جنيه متاح')}',
-                              style: hagzyMonoStyle(
-                                color: kInk,
-                                fontWeight: FontWeight.w900,
-                                fontSize: 19,
-                                arabic: arabic,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
               _buildActivePromosSection(arabic),
             ],
           );
@@ -829,8 +773,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                     ),
                     subtitle: localized(
                       arabic,
-                      'This permanently erases your profile, wallet balance, and reservation history.',
-                      'سيتم مسح ملفك الشخصي ورصيد المحفظة وسجل الحجوزات نهائياً.',
+                      'This permanently erases your profile and reservation history.',
+                      'سيتم مسح ملفك الشخصي وسجل الحجوزات نهائياً.',
                     ),
                     onClose: () => Navigator.pop(context, false),
                     content: Container(
@@ -1291,7 +1235,7 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
     );
   }
 
-  void _showWhatsAppUpdatesModal(BuildContext context, bool arabic) {
+  void _showSupportModal(BuildContext context, bool arabic) {
     showHagzySheet<void>(
       context: context,
       builder: (ctx) => Container(
@@ -1326,13 +1270,15 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                         Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color:
-                                const Color(0xFF25D366).withValues(alpha: 0.14),
+                            color: kBrandAccent.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: kBrandAccent.withValues(alpha: 0.25),
+                            ),
                           ),
-                          child: const Icon(
-                            Icons.mark_chat_read_rounded,
-                            color: Color(0xFF25D366),
+                          child: Icon(
+                            Icons.support_agent_rounded,
+                            color: kBrandAccent,
                             size: 28,
                           ),
                         ),
@@ -1342,8 +1288,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                localized(arabic, 'WhatsApp Booking Updates',
-                                    'إشعارات وتأكيدات الواتساب'),
+                                localized(arabic, 'Speak with Support',
+                                    'تحدث مع الدعم الفني'),
                                 style: TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.w900,
@@ -1351,21 +1297,17 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              Row(
-                                children: [
-                                  Icon(Icons.check_circle_rounded,
-                                      color: kGreen, size: 14),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    localized(arabic, 'Active on this account',
-                                        'مفعلة تلقائياً لحسابك'),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: kGreen,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
+                              Text(
+                                localized(
+                                  arabic,
+                                  'Fast human help for bookings, payments & venues',
+                                  'مساعدة سريعة للحجوزات والمدفوعات والأماكن',
+                                ),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: kMuted,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ],
                           ),
@@ -1373,54 +1315,60 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                       ],
                     ),
                     const SizedBox(height: 20),
-                    _buildSecurityPillar(
-                      arabic: arabic,
-                      icon: Icons.qr_code_2_rounded,
-                      iconColor: const Color(0xFF25D366),
-                      title: localized(
-                          arabic,
-                          'Instant Digital Match Pass & QR',
-                          'تذكرة وتأكيد فوري برمز QR'),
-                      description: localized(
-                        arabic,
-                        'Get your official booking voucher directly on WhatsApp with arrival instructions and QR code for venue check-in.',
-                        'تصلك تذكرة الحجز الرسمية فوراً على الواتساب مع كود QR للدخول السريع وتعليمات الوصول للملعب أو الصالون.',
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: kPanelElevated,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: kBorder),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            localized(
+                              arabic,
+                              'How can we help you today?',
+                              'كيف يمكننا مساعدتك اليوم؟',
+                            ),
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              color: kInk,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            localized(
+                              arabic,
+                              'Reach our support team on WhatsApp for quick rescheduling or payment questions, or email support@hagzy.shop.',
+                              'تواصل مع فريق الدعم على واتساب للاستفسار عن الحجوزات أو الدفع، أو راسلنا عبر البريد support@hagzy.shop.',
+                            ),
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: kMuted,
+                              height: 1.45,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    _buildSecurityPillar(
-                      arabic: arabic,
-                      icon: Icons.access_alarms_rounded,
-                      iconColor: const Color(0xFFFB8C00),
-                      title: localized(arabic, '1-Hour Smart Arrival Reminder',
-                          'تذكير ذكي قبل الموعد بساعة'),
-                      description: localized(
-                        arabic,
-                        'Automated WhatsApp reminder with 1-tap Google Maps directions so you and your friends arrive right on time.',
-                        'رسالة تذكيرية قبل بدء الموعد بساعة متضمنة لوكيشن المكان على خرائط جوجل لسهولة وصولك وفريقك.',
+                    const SizedBox(height: 18),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kAccentSurface,
+                        foregroundColor: kAccentOnSurface,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    _buildSecurityPillar(
-                      arabic: arabic,
-                      icon: Icons.support_agent_rounded,
-                      iconColor: const Color(0xFF1E88E5),
-                      title: localized(arabic, 'Direct Support & Assistance',
-                          'دعم فوري ومباشر 24/7'),
-                      description: localized(
-                        arabic,
-                        'Need to reschedule, invite friends, or speak with venue staff? Our official WhatsApp support is available 24/7.',
-                        'تحتاج لتعديل موعدك أو إضافة أصدقاء أو سؤال الإدارة؟ خدمة عملاء حجزي متاحة للمساعدة الفورية.',
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    PressableScale(
-                      onTap: () async {
+                      onPressed: () async {
                         Navigator.pop(ctx);
                         final msg = Uri.encodeComponent(
                           arabic
-                              ? 'مرحباً خدمة عملاء حجزي، لدي استفسار بخصوص الحجوزات.'
-                              : 'Hello Hagzy Support, I have an inquiry about my bookings.',
+                              ? 'مرحباً فريق دعم حجزي، أحتاج مساعدة بخصوص حسابي أو حجزي.'
+                              : 'Hello Hagzy Support, I need assistance with my account or booking.',
                         );
                         final uri = Uri.parse(
                             'https://wa.me/$kWhatsappBusinessNumber?text=$msg');
@@ -1429,36 +1377,65 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                               mode: LaunchMode.externalApplication);
                         }
                       },
-                      child: Container(
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF25D366),
-                          borderRadius: BorderRadius.circular(14),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF25D366)
-                                  .withValues(alpha: 0.3),
-                              blurRadius: 10,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
+                      icon: const Icon(Icons.chat_bubble_outline_rounded,
+                          size: 19),
+                      label: Text(
+                        localized(arabic, 'Chat on WhatsApp',
+                            'تحدث معنا عبر واتساب'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14.5,
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.chat_bubble_outline_rounded,
-                                color: Colors.white, size: 19),
-                            const SizedBox(width: 8),
-                            Text(
-                              localized(arabic, 'Chat with Hagzy on WhatsApp',
-                                  'تواصل مع حجزي على الواتساب'),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14.5,
-                              ),
-                            ),
-                          ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: kInk,
+                        side: BorderSide(color: kBorderStrong),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        final uri = Uri.parse(
+                          'mailto:support@hagzy.shop?subject=${Uri.encodeComponent(arabic ? 'طلب دعم فني - حجزي' : 'Hagzy Support Request')}',
+                        );
+                        if (await canLaunchUrl(uri)) {
+                          await launchUrl(uri,
+                              mode: LaunchMode.externalApplication);
+                        }
+                      },
+                      icon: Icon(Icons.email_outlined, size: 19, color: kInk),
+                      label: Text(
+                        localized(arabic, 'Email Support (support@hagzy.shop)',
+                            'مراسلة الدعم (support@hagzy.shop)'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(foregroundColor: kMuted),
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        final uri = Uri.parse('https://hagzy.shop/support.html');
+                        if (await canLaunchUrl(uri)) {
+                          await launchUrl(uri,
+                              mode: LaunchMode.externalApplication);
+                        }
+                      },
+                      icon: const Icon(Icons.help_outline_rounded, size: 17),
+                      label: Text(
+                        localized(arabic, 'Open Help Center (hagzy.shop/support)',
+                            'فتح مركز المساعدة (hagzy.shop/support)'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
                         ),
                       ),
                     ),

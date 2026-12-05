@@ -3301,14 +3301,8 @@ app.post('/api/bookings', optionalAuth, async (req, res) => {
     booking.status = 'pending_payment';
     booking.paymentStatus = 'unpaid';
     booking.holdExpiresAt = new Date(now + 15 * 60 * 1000).toISOString();
-    if (!owner) {
-      const cleanPhone = (body.phone || body.customerPhone) ? String(body.phone || body.customerPhone).replace(/\D/g, '') : '';
-      const cleanEmail = body.email ? String(body.email).trim().toLowerCase() : '';
-      owner = db.users.find(u =>
-        (cleanEmail && u.email && u.email.toLowerCase() === cleanEmail) ||
-        (cleanPhone && u.phone && u.phone.replace(/\D/g, '') === cleanPhone)
-      );
-    }
+    // Only bind customerId/ownerId when req.user is genuinely authenticated;
+    // unauthenticated guest bookings remain unowned during checkout so guest payment intents work without 401.
     if (owner) {
       booking.ownerId = owner.id;
       booking.customerId = owner.id;
@@ -5455,7 +5449,13 @@ function buildFallbackVenueFromTemplateNode(prompt = '', categoryHint = 'padel',
   let type = 'sports';
   let category = 'padel';
 
-  if (/مساحة عمل|ورك سبيس|مذاكرة|مكتب|cowork|workspace|study|meeting/i.test(lower)) {
+  if (/مدرب\s*شخصي|كوتش|تدريب\s*شخصي|personal\s*trainer|coach|\bpt\b/i.test(lower)) {
+    type = 'fitness';
+    category = 'personal_trainer';
+  } else if (/جيم|فيتنس|لياقة|كمال\s*أجسام|gym|fitness|crossfit|workout/i.test(lower)) {
+    type = 'fitness';
+    category = 'gym';
+  } else if (/مساحة عمل|ورك سبيس|مذاكرة|مكتب|cowork|workspace|study|meeting/i.test(lower)) {
     type = 'workspace';
     category = 'workspace';
   } else if (/صالون|حلاقة|حلاق|كوافير|تجميل|شعر|salon|barber|grooming|hair/i.test(lower)) {
@@ -5567,6 +5567,34 @@ function buildFallbackVenueFromTemplateNode(prompt = '', categoryHint = 'padel',
     description = isArabic
       ? 'غرف بلايستيشن VIP مجهزة بأحدث أجهزة PS5 وشاشات 4K مع تكيف مركزي وأفضل ألعاب الجيل الجديد.'
       : 'Exclusive PS5 gaming lounge featuring private 4K VIP suites and the latest competitive titles.';
+  } else if (category === 'gym') {
+    const rate = extractedPrice > 0 ? extractedPrice : 150;
+    spaces = [
+      { name: 'Full Gym Day Pass', kind: 'Gym Pass', hourlyRate: rate },
+      { name: 'Private Training Studio', kind: 'Private Zone', hourlyRate: Math.round(rate * 1.5) },
+    ];
+    services = [
+      { name: isArabic ? 'تحليل InBody للجسم' : 'InBody Composition Scan', price: 75 },
+      { name: isArabic ? 'حصة تدريب شخصي (ساعة)' : '1-on-1 Coaching Add-on (1 hr)', price: 250 },
+    ];
+    amenities = ['Free Weights', 'Cardio Zone', 'Lockers & Showers', 'AC', 'Sauna'];
+    description = isArabic
+      ? 'جيم متكامل بأحدث أجهزة الحديد والكارديو مع مناطق تدريب خاصة وخدمة InBody.'
+      : 'Modern fitness club featuring weights, cardio zones, InBody assessments, and private training.';
+  } else if (category === 'personal_trainer') {
+    const rate = extractedPrice > 0 ? extractedPrice : 350;
+    spaces = [
+      { name: '1-on-1 Personal Training Session', kind: 'Personal Trainer', hourlyRate: rate },
+      { name: 'Couples / Duo PT Session', kind: 'Duo Coaching', hourlyRate: Math.round(rate * 1.4) },
+    ];
+    services = [
+      { name: isArabic ? 'برنامج غذائي مخصص' : 'Custom Meal & Macro Plan', price: 200 },
+      { name: isArabic ? 'قياس تقييم لياقة و InBody' : 'Fitness & InBody Assessment', price: 100 },
+    ];
+    amenities = ['Private Studio', 'Certified Coach', 'InBody Scale', 'AC', 'Water Bar'];
+    description = isArabic
+      ? 'برامج تدريب شخصي احترافية 1-on-1 لبناء العضلات وحرق الدهون مع متابعة غذائية شاملة.'
+      : 'Certified 1-on-1 personal training sessions tailored for strength, conditioning, and nutrition goals.';
   } else {
     const rate = extractedPrice > 0 ? extractedPrice : 200;
     spaces = [{ name: 'Space 1', kind: category, hourlyRate: rate }];
@@ -5611,12 +5639,12 @@ app.post('/api/ai/venue-generator', optionalAuth, async (req, res) => {
   const geminiApiKey = process.env.GEMINI_API_KEY;
   if (geminiApiKey) {
     try {
-      const systemInstruction = `You are Hagzy AI, an expert venue operations generator for the Egyptian booking market (sports, padel, football, salons, grooming, playstation, billiards, entertainment, coworking workspaces).
+      const systemInstruction = `You are Hagzy AI, an expert venue operations generator for the Egyptian booking market (sports, padel, football, gyms, personal trainers, salons, grooming, playstation, billiards, entertainment, coworking workspaces).
 Given the user's text description or photo of a price sheet / board / flyer:
 1. Extract or determine:
    - name: Venue business name.
-   - type: Must be "sports", "salon", "lounge", or "workspace".
-   - category: e.g. "padel", "football", "salon", "playstation", "billiards", "workspace".
+   - type: Must be "sports", "salon", "lounge", "workspace", or "fitness".
+   - category: e.g. "padel", "football", "salon", "playstation", "billiards", "workspace", "gym", "personal_trainer".
    - city: Egyptian city (New Cairo, Maadi, Sheikh Zayed, Nasr City, Alexandria, Tanta, Mansoura, etc.).
    - address: Detailed area or street in Egypt.
    - description: 1-2 sentence compelling marketing description (in ${isArabic ? 'Arabic' : 'English'}).

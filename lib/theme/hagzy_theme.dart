@@ -17,6 +17,7 @@ Color get kInk =>
 // Preserved high-contrast contract for floating SnackBars
 Color get kSnackBarBg =>
     kDarkMode.value ? const Color(0xFF24211E) : const Color(0xFF171614);
+const kErrorSnackBarBg = Color(0xFFB91C1C);
 
 const kDark = Color(0xFF171614);
 const kObsidian = Color(0xFF171614);

@@ -70,6 +70,8 @@ class _GoalGradientOnboardingScreenState
       'escape_room' => arabic ? 'غرف هروب' : 'Escape Rooms',
       'barber' => arabic ? 'صالون حلاقة وعناية' : 'Barbershop & Grooming',
       'court' => arabic ? 'ملاعب بادل وكورة' : 'Padel & Football',
+      'gym' => arabic ? 'جيم وصالات لياقة' : 'Gym & Fitness Club',
+      'personal_trainer' => arabic ? 'تدريب شخصي (PT)' : 'Personal Trainer',
       _ => cat.toUpperCase(),
     };
   }
@@ -282,6 +284,8 @@ class _GoalGradientOnboardingScreenState
                       'escape_room',
                       'barber',
                       'court',
+                      'gym',
+                      'personal_trainer',
                     ].map((cat) {
                       final isSelected = _selectedCategories.contains(cat);
                       return FilterChip(

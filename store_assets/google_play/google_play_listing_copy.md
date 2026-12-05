@@ -7,7 +7,7 @@ Every text field below is pre-checked against Google Play Console character limi
 ## 1. English (United States — `en-US`) — Default Language
 
 ### App Name (Max 30 characters)
-`Hagzy - Book Venues in Egypt` *(28 chars)*
+`Hagzy: Book Your Next Spot` *(26 chars)*
 *(Alternative minimal title: `Hagzy` — 5 chars)*
 
 ### Short Description (Max 80 characters)
@@ -48,7 +48,7 @@ Download Hagzy today and book your next spot in seconds.
 ## 2. Arabic (`ar`) — Localized Listing
 
 ### اسم التطبيق (بحد أقصى 30 حرفاً)
-`حجزي - احجز ملاعب وصالونات` *(26 حرفاً)*
+`حجزي: احجز مكانك في ثوانٍ` *(25 حرفاً)*
 
 ### الوصف المختصر (بحد أقصى 80 حرفاً)
 `احجز ملاعب البادل وكرة القدم والصالونات وغرف الهروب في مصر بضغطة زر.` *(68 حرفاً)*
@@ -120,6 +120,6 @@ Download Hagzy today and book your next spot in seconds.
 All generated files are saved in `store_assets/google_play/`:
 - **App Icon:** `app_icon_512x512.png` (`512 × 512 px`, 32-bit PNG)
 - **Feature Graphic:** `feature_graphic_1024x500.png` (`1024 × 500 px`, PNG)
-- **Phone Screenshots:** `phone/01_*.png` – `phone/06_*.png` (`1080 × 1920 px`, 9:16 portrait PNG)
+- **Phone Screenshots:** `phone/01_*.png` – `phone/07_*.png` (`1080 × 1920 px`, 9:16 portrait PNG)
 - **7-inch Tablet Screenshots:** `tablet_7inch/01_*.png` – `tablet_7inch/03_*.png` (`1200 × 1920 px`, 10:16 portrait PNG)
 - **10-inch Tablet Screenshots:** `tablet_10inch/01_*.png` – `tablet_10inch/03_*.png` (`1920 × 1200 px`, 16:10 landscape PNG)

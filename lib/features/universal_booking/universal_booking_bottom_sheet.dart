@@ -354,13 +354,13 @@ class _UniversalBookingBottomSheetState
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color: kSuccess.withValues(alpha: 0.15),
+                color: kBrandAccent.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
                 '${pricing.rateAppliedEgp.toStringAsFixed(0)} ${isAr ? "ج.م / فرد" : "EGP/ea"}',
                 style: TextStyle(
-                  color: kSuccess,
+                  color: kBrandAccent,
                   fontWeight: FontWeight.bold,
                   fontSize: 12,
                 ),

@@ -33,7 +33,9 @@ void main() {
       expect(find.textContaining('Zero-Deposit Weekday Booking Perks'), findsOneWidget);
       expect(find.text('16'), findsOneWidget); // completed count
       expect(find.text('0'), findsOneWidget); // no-show count
-      expect(find.text('250 EGP'), findsOneWidget);
+      expect(find.text('Perk Tier'), findsOneWidget);
+      expect(find.text('VIP 0%'), findsOneWidget);
+      expect(find.text('250 EGP'), findsNothing);
       expect(find.textContaining('Shilla Leader'), findsOneWidget);
       expect(find.textContaining('Gamer VIP'), findsOneWidget);
     });
@@ -120,9 +122,8 @@ void main() {
       expect(topUpAmount, 350.0);
     });
 
-    testWidgets('UserReliabilityPassportCard triggers onTopUpTap on Hagzy Balance tap',
+    testWidgets('UserReliabilityPassportCard renders Standard tier without wallet top-up prompt',
         (tester) async {
-      bool topUpTapped = false;
       final profile = UserProfile(
         id: 'usr_test',
         phoneNumber: '01011223344',
@@ -140,16 +141,15 @@ void main() {
           home: Scaffold(
             body: UserReliabilityPassportCard(
               profile: profile,
-              onTopUpTap: () => topUpTapped = true,
             ),
           ),
         ),
       );
 
-      await tester.tap(find.text('120 EGP'));
-      await tester.pumpAndSettle();
-
-      expect(topUpTapped, isTrue);
+      expect(find.text('Perk Tier'), findsOneWidget);
+      expect(find.text('Standard'), findsOneWidget);
+      expect(find.text('120 EGP'), findsNothing);
+      expect(find.text('Hagzy Balance'), findsNothing);
     });
   });
 }

@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -6,8 +9,11 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
 import '../theme/hagzy_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/hagzy_time_slot_picker.dart';
 import '../widgets/map_explorer.dart';
 import '../widgets/smart_image.dart';
+
+export '../widgets/hagzy_time_slot_picker.dart';
 
 class BookTab extends StatefulWidget {
   const BookTab({
@@ -33,6 +39,7 @@ class BookTab extends StatefulWidget {
     this.focusSearchNonce = 0,
     this.navigationNonce = 0,
     this.embeddedInShell = false,
+    this.isActive = true,
     this.isLoadingVenues = false,
   });
 
@@ -71,6 +78,7 @@ class BookTab extends StatefulWidget {
   final int focusSearchNonce;
   final int navigationNonce;
   final bool embeddedInShell;
+  final bool isActive;
   final bool isLoadingVenues;
 
   @override
@@ -128,7 +136,11 @@ class _BookTabState extends State<BookTab> {
       VenueItem(
         id: '${venue.id}_default',
         name: venue.name,
-        kind: venue.type == VenueType.salon ? 'Chair' : 'Standard',
+        kind: venue.type == VenueType.salon
+            ? 'Chair'
+            : (venue.type == VenueType.fitness
+                ? 'Gym Pass / Session'
+                : 'Standard'),
         hourlyRate: venue.services.isNotEmpty ? 0 : 150,
       ),
     ];
@@ -144,9 +156,10 @@ class _BookTabState extends State<BookTab> {
     }
     _loadCustomerPreferences();
     // Contextual GPS: location permission is requested on tap of "Map & Near Me" or location button rather than interrupting app launch.
-    if (widget.initialVenueId != null || widget.focusSearchNonce > 0) {
+    if (widget.isActive &&
+        (widget.initialVenueId != null || widget.focusSearchNonce > 0)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted || !widget.isActive) return;
         if (widget.initialVenueId != null) {
           final initialVenue = widget.venues
               .where((v) => v.id == widget.initialVenueId)
@@ -187,17 +200,20 @@ class _BookTabState extends State<BookTab> {
           if (mounted) widget.onMapViewChanged?.call(nextMap);
         });
       }
-      if (widget.initialVenueId != null) {
+      if (widget.isActive && widget.initialVenueId != null) {
         final targetVenue = widget.venues
             .where((v) => v.id == widget.initialVenueId)
             .firstOrNull;
         if (targetVenue != null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _selectVenue(targetVenue, toggleIfSame: false);
+            if (mounted && widget.isActive) {
+              _selectVenue(targetVenue, toggleIfSame: false);
+            }
           });
         }
       }
-    } else if (widget.initialVenueId != null &&
+    } else if (widget.isActive &&
+        widget.initialVenueId != null &&
         widget.initialVenueId != oldWidget.initialVenueId) {
       final targetVenue = widget.venues
           .where((v) => v.id == widget.initialVenueId)
@@ -206,10 +222,11 @@ class _BookTabState extends State<BookTab> {
         _selectVenue(targetVenue, toggleIfSame: false);
       }
     }
-    if (widget.focusSearchNonce != oldWidget.focusSearchNonce &&
+    if (widget.isActive &&
+        widget.focusSearchNonce != oldWidget.focusSearchNonce &&
         widget.focusSearchNonce > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _searchFocusNode.requestFocus();
+        if (mounted && widget.isActive) _searchFocusNode.requestFocus();
       });
     }
   }
@@ -222,26 +239,55 @@ class _BookTabState extends State<BookTab> {
     super.dispose();
   }
 
+  /// Scrolls ONLY the local vertical [_scrollController] to reveal [targetCtx].
+  /// Never delegates to `Scrollable.ensureVisible`, because that walks up
+  /// ancestor Scrollables (like the mobile horizontal `PageView`) and steals tabs.
+  Future<void> _scrollLocalControllerToContext(
+    BuildContext? targetCtx, {
+    double alignment = 0.08,
+    Duration duration = const Duration(milliseconds: 320),
+  }) async {
+    if (!mounted ||
+        !widget.isActive ||
+        targetCtx == null ||
+        !targetCtx.mounted ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    final ro = targetCtx.findRenderObject();
+    if (ro == null || !ro.attached) return;
+    final viewport = RenderAbstractViewport.maybeOf(ro);
+    if (viewport == null) return;
+    final targetOffset = viewport.getOffsetToReveal(ro, alignment).offset;
+    final clamped = targetOffset.clamp(
+      _scrollController.position.minScrollExtent,
+      _scrollController.position.maxScrollExtent,
+    );
+    await _scrollController.animateTo(
+      clamped.toDouble(),
+      duration: duration,
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   void _scrollToVenue(String venueId) {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
+      if (!mounted || !widget.isActive) return;
       final bookingCtx = _bookingKeyFor(venueId).currentContext;
       if (bookingCtx != null && bookingCtx.mounted) {
-        Scrollable.ensureVisible(
+        await _scrollLocalControllerToContext(
           bookingCtx,
-          duration: const Duration(milliseconds: 350),
-          curve: Curves.easeOutCubic,
           alignment: 0.0,
+          duration: const Duration(milliseconds: 350),
         );
         return;
       }
       final ctx = _venueCardKeys[venueId]?.currentContext;
       if (ctx != null && ctx.mounted) {
-        Scrollable.ensureVisible(
+        await _scrollLocalControllerToContext(
           ctx,
-          duration: const Duration(milliseconds: 350),
-          curve: Curves.easeOutCubic,
           alignment: 0.06,
+          duration: const Duration(milliseconds: 350),
         );
         return;
       }
@@ -256,16 +302,12 @@ class _BookTabState extends State<BookTab> {
           duration: const Duration(milliseconds: 300),
           curve: Curves.easeOutCubic,
         );
-        if (!mounted) return;
-        final ctxAfter = _venueCardKeys[venueId]?.currentContext;
-        if (ctxAfter != null && ctxAfter.mounted) {
-          Scrollable.ensureVisible(
-            ctxAfter,
-            duration: const Duration(milliseconds: 250),
-            curve: Curves.easeOutCubic,
-            alignment: 0.06,
-          );
-        }
+        if (!mounted || !widget.isActive) return;
+        await _scrollLocalControllerToContext(
+          _venueCardKeys[venueId]?.currentContext,
+          alignment: 0.06,
+          duration: const Duration(milliseconds: 250),
+        );
       }
     });
   }
@@ -335,20 +377,19 @@ class _BookTabState extends State<BookTab> {
       _escapeGroupConfirmed = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || venue == null) return;
+      if (!mounted || !widget.isActive || venue == null) return;
       final isEscape = venue.subCategories.contains('escape_rooms') ||
           venue.name.toLowerCase().contains('escape');
       final ctx =
           (isEscape ? _spaceKeyFor(venue.id) : _timeKeyFor(venue.id))
               .currentContext;
-      if (ctx != null) {
-        Scrollable.ensureVisible(
+      unawaited(
+        _scrollLocalControllerToContext(
           ctx,
-          duration: const Duration(milliseconds: 400),
-          curve: Curves.easeOutCubic,
           alignment: 0.1,
-        );
-      }
+          duration: const Duration(milliseconds: 400),
+        ),
+      );
     });
   }
 
@@ -356,29 +397,25 @@ class _BookTabState extends State<BookTab> {
     final activeVenueId = _venueId;
     setState(() => _selectedStart = start);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || activeVenueId == null) return;
-      final ctx = _quoteKeyFor(activeVenueId).currentContext;
-      if (ctx != null) {
-        Scrollable.ensureVisible(
-          ctx,
-          duration: const Duration(milliseconds: 400),
-          curve: Curves.easeOutCubic,
+      if (!mounted || !widget.isActive || activeVenueId == null) return;
+      unawaited(
+        _scrollLocalControllerToContext(
+          _quoteKeyFor(activeVenueId).currentContext,
           alignment: 0.2,
-        );
-      }
+          duration: const Duration(milliseconds: 400),
+        ),
+      );
     });
   }
 
   void _scrollToKey(GlobalKey key) {
-    final ctx = key.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeOutCubic,
+    unawaited(
+      _scrollLocalControllerToContext(
+        key.currentContext,
         alignment: 0.15,
-      );
-    }
+        duration: const Duration(milliseconds: 350),
+      ),
+    );
   }
 
   Future<void> _loadCustomerPreferences() async {
@@ -641,7 +678,7 @@ class _BookTabState extends State<BookTab> {
                 content: Text(widget.arabic
                     ? 'يرجى تفعيل خدمات الموقع (GPS) في جهازك أولاً'
                     : 'Please enable Location Services (GPS) on your device.'),
-                backgroundColor: Colors.redAccent,
+                backgroundColor: kErrorSnackBarBg,
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -661,7 +698,7 @@ class _BookTabState extends State<BookTab> {
                   content: Text(widget.arabic
                       ? 'تم رفض إذن الوصول للموقع'
                       : 'Location permission was denied.'),
-                  backgroundColor: Colors.redAccent,
+                  backgroundColor: kErrorSnackBarBg,
                   behavior: SnackBarBehavior.floating,
                 ),
               );
@@ -679,7 +716,7 @@ class _BookTabState extends State<BookTab> {
                 content: Text(widget.arabic
                     ? 'إذن الموقع محظور، يرجى تفعيله من إعدادات الجهاز'
                     : 'Location permission is permanently denied in settings.'),
-                backgroundColor: Colors.redAccent,
+                backgroundColor: kErrorSnackBarBg,
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -709,7 +746,7 @@ class _BookTabState extends State<BookTab> {
               content: Text(widget.arabic
                   ? 'تعذر الوصول إلى موقعك الحالي، يرجى المحاولة لاحقاً'
                   : 'Could not detect your current GPS location.'),
-              backgroundColor: Colors.redAccent,
+              backgroundColor: kErrorSnackBarBg,
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -1283,6 +1320,18 @@ class _BookTabState extends State<BookTab> {
         arabic: widget.arabic,
         onTap: () => _selectCategory(VenueType.workspace),
       ),
+      _CategoryVisualCard(
+        title: localized(widget.arabic, 'Gym & PT', 'جيم ومدربين'),
+        subtitle: localized(
+            widget.arabic, 'Gyms & Trainers', 'جيم وتدريب شخصي'),
+        icon: Icons.fitness_center_rounded,
+        isSelected: _type == VenueType.fitness,
+        gradient: const [kObsidian, kObsidianSoft],
+        glowColor: kBrandAccent,
+        count: areaVenues.where((v) => v.type == VenueType.fitness).length,
+        arabic: widget.arabic,
+        onTap: () => _selectCategory(VenueType.fitness),
+      ),
     ];
 
     // Desktop Clean Category Strip
@@ -1430,6 +1479,14 @@ class _BookTabState extends State<BookTab> {
                         widget.arabic,
                         'Focus desks, private pods & meeting rooms',
                         'مكاتب هادئة، غرف اجتماعات ومساحات عمل مشتركة'),
+                  ),
+                VenueType.fitness => (
+                    localized(widget.arabic, 'Gym & Personal Trainers',
+                        'الجيم والمدربين الشخصيين'),
+                    localized(
+                        widget.arabic,
+                        'Gym day passes, fitness studios & 1-on-1 coaches',
+                        'تذاكر دخول جيم، صالات لياقة وحصص تدريب شخصي'),
                   ),
                 null => (
                     localized(widget.arabic, 'Explore Venues', 'استكشف الأماكن'),
@@ -1920,6 +1977,11 @@ class _BookTabState extends State<BookTab> {
           localized(widget.arabic, 'Workspaces & Study', 'مساحات عمل ومذاكرة'),
           Icons.workspaces_rounded,
         ),
+      VenueType.fitness => (
+          localized(
+              widget.arabic, 'Gym & Personal Trainers', 'الجيم والمدربين الشخصيين'),
+          Icons.fitness_center_rounded,
+        ),
     };
 
     final activeSubDef =
@@ -2035,6 +2097,8 @@ class _BookTabState extends State<BookTab> {
         localized(widget.arabic, 'All Entertainment', 'كل الترفيه والألعاب'),
       VenueType.workspace =>
         localized(widget.arabic, 'All Workspaces', 'كل مساحات العمل'),
+      VenueType.fitness =>
+        localized(widget.arabic, 'All Gym & PT', 'كل الجيم والمدربين'),
       null => localized(widget.arabic, 'All', 'الكل'),
     };
 
@@ -2182,6 +2246,9 @@ class _BookTabState extends State<BookTab> {
     final workspaceVenues = matchingVenues
         .where((v) => v.type == VenueType.workspace)
         .toList();
+    final fitnessVenues = matchingVenues
+        .where((v) => v.type == VenueType.fitness)
+        .toList();
 
     return [
       if (groomingVenues.isNotEmpty) ...[
@@ -2269,6 +2336,29 @@ class _BookTabState extends State<BookTab> {
         ),
         ..._buildResponsiveVenueCollection(
           workspaceVenues,
+          selectedVenue,
+          item,
+          estimatedMinutes,
+          isWide: isWide,
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (fitnessVenues.isNotEmpty) ...[
+        _CategorySectionHeader(
+          title: localized(widget.arabic, 'Gym & Personal Trainers',
+              'الجيم والمدربين الشخصيين'),
+          subtitle: localized(
+              widget.arabic,
+              'Gym day passes, fitness zones & certified 1-on-1 coaches',
+              'حصص جيم ولياقة بدنية وتدريب شخصي مع مدربين معتمدين'),
+          icon: Icons.fitness_center_rounded,
+          count: fitnessVenues.length,
+          accentColor: kVermilion,
+          arabic: widget.arabic,
+          onSeeAll: () => _selectCategory(VenueType.fitness),
+        ),
+        ..._buildResponsiveVenueCollection(
+          fitnessVenues,
           selectedVenue,
           item,
           estimatedMinutes,
@@ -2837,9 +2927,9 @@ class _BookTabState extends State<BookTab> {
                                               child: Container(
                                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                                 decoration: BoxDecoration(
-                                                  color: kGreen.withValues(alpha: 0.12),
+                                                  color: kBrandAccent.withValues(alpha: 0.12),
                                                   borderRadius: BorderRadius.circular(10),
-                                                  border: Border.all(color: kGreen.withValues(alpha: 0.25)),
+                                                  border: Border.all(color: kBrandAccent.withValues(alpha: 0.30)),
                                                 ),
                                                 child: Text(
                                                   item.name,
@@ -2848,7 +2938,7 @@ class _BookTabState extends State<BookTab> {
                                                   style: TextStyle(
                                                     fontSize: 12.5,
                                                     fontWeight: FontWeight.w800,
-                                                    color: kGreen,
+                                                    color: kBrandAccent,
                                                   ),
                                                 ),
                                               ),
@@ -2869,10 +2959,10 @@ class _BookTabState extends State<BookTab> {
                                           Container(
                                             padding: const EdgeInsets.all(16),
                                             decoration: BoxDecoration(
-                                              color: isDark ? const Color(0xFF132A22) : const Color(0xFFF0FDF4),
+                                              color: kPanelElevated,
                                               borderRadius: BorderRadius.circular(16),
                                               border: Border.all(
-                                                color: isDark ? const Color(0xFF1F4D3C) : const Color(0xFFBBF7D0),
+                                                color: kBrandAccent.withValues(alpha: 0.35),
                                                 width: 1.5,
                                               ),
                                             ),
@@ -2884,10 +2974,10 @@ class _BookTabState extends State<BookTab> {
                                                     Container(
                                                       padding: const EdgeInsets.all(6),
                                                       decoration: BoxDecoration(
-                                                        color: kGreen.withValues(alpha: 0.2),
+                                                        color: kBrandAccent.withValues(alpha: 0.14),
                                                         shape: BoxShape.circle,
                                                       ),
-                                                      child: Icon(Icons.check_circle_rounded, color: kGreen, size: 20),
+                                                      child: Icon(Icons.check_circle_rounded, color: kBrandAccent, size: 20),
                                                     ),
                                                     const SizedBox(width: 10),
                                                     Expanded(
@@ -2899,7 +2989,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 14.5,
                                                               fontWeight: FontWeight.w800,
-                                                              color: isDark ? kGreenLight : kGreenDark,
+                                                              color: kInk,
                                                             ),
                                                           ),
                                                           Text(
@@ -2907,7 +2997,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 13,
                                                               fontWeight: FontWeight.w700,
-                                                              color: kInk,
+                                                              color: kMuted,
                                                             ),
                                                           ),
                                                         ],
@@ -2919,18 +3009,18 @@ class _BookTabState extends State<BookTab> {
                                                           _escapeGroupConfirmed = false;
                                                         });
                                                       },
-                                                      icon: Icon(Icons.edit_rounded, size: 15, color: kGreen),
+                                                      icon: Icon(Icons.edit_rounded, size: 15, color: kBrandAccent),
                                                       label: Text(
                                                         localized(widget.arabic, 'Change', 'تعديل'),
                                                         style: TextStyle(
                                                           fontSize: 13,
                                                           fontWeight: FontWeight.w800,
-                                                          color: kGreen,
+                                                          color: kBrandAccent,
                                                         ),
                                                       ),
                                                       style: TextButton.styleFrom(
                                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                                        backgroundColor: kGreen.withValues(alpha: 0.1),
+                                                        backgroundColor: kBrandAccent.withValues(alpha: 0.10),
                                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                                       ),
                                                     ),
@@ -2940,10 +3030,10 @@ class _BookTabState extends State<BookTab> {
                                                 Container(
                                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                                   decoration: BoxDecoration(
-                                                    color: isDark ? const Color(0xFF0C1F18) : Colors.white,
+                                                    color: kSurfaceSubtle,
                                                     borderRadius: BorderRadius.circular(10),
                                                     border: Border.all(
-                                                      color: isDark ? const Color(0xFF1B3D30) : const Color(0xFFDCFCE7),
+                                                      color: kBorder,
                                                     ),
                                                   ),
                                                   child: Row(
@@ -2959,10 +3049,10 @@ class _BookTabState extends State<BookTab> {
                                                       ),
                                                       Text(
                                                         '${localized(widget.arabic, 'Deposit:', 'العربون:')} ${formatMoney(deposit)} ${localized(widget.arabic, 'EGP', 'ج.م')}',
-                                                        style: const TextStyle(
+                                                        style: TextStyle(
                                                           fontSize: 12.5,
                                                           fontWeight: FontWeight.w800,
-                                                          color: Color(0xFF2563EB),
+                                                          color: kBrandAccent,
                                                         ),
                                                       ),
                                                     ],
@@ -2992,10 +3082,10 @@ class _BookTabState extends State<BookTab> {
                                                     Container(
                                                       padding: const EdgeInsets.all(7),
                                                       decoration: BoxDecoration(
-                                                        color: kGreen.withValues(alpha: 0.14),
+                                                        color: kBrandAccent.withValues(alpha: 0.12),
                                                         shape: BoxShape.circle,
                                                       ),
-                                                      child: Icon(Icons.groups_rounded, color: kGreen, size: 20),
+                                                      child: Icon(Icons.groups_rounded, color: kBrandAccent, size: 20),
                                                     ),
                                                     const SizedBox(width: 10),
                                                     Expanded(
@@ -3028,16 +3118,16 @@ class _BookTabState extends State<BookTab> {
                                                     Container(
                                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                                                       decoration: BoxDecoration(
-                                                        color: kGreen.withValues(alpha: 0.14),
+                                                        color: kBrandAccent.withValues(alpha: 0.12),
                                                         borderRadius: BorderRadius.circular(8),
-                                                        border: Border.all(color: kGreen.withValues(alpha: 0.28)),
+                                                        border: Border.all(color: kBrandAccent.withValues(alpha: 0.28)),
                                                       ),
                                                       child: Text(
                                                         '${formatMoney(perPersonRate)} ${localized(widget.arabic, 'EGP/person', 'ج.م/فرد')}',
                                                         style: TextStyle(
                                                           fontSize: 12.5,
                                                           fontWeight: FontWeight.w800,
-                                                          color: kGreen,
+                                                          color: kBrandAccent,
                                                         ),
                                                       ),
                                                     ),
@@ -3084,7 +3174,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 12,
                                                               fontWeight: FontWeight.w700,
-                                                              color: kGreen,
+                                                              color: kBrandAccent,
                                                             ),
                                                           ),
                                                         ],
@@ -3120,14 +3210,15 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontWeight: isSel ? FontWeight.w900 : FontWeight.w700,
                                                               fontSize: 13,
-                                                              color: isSel ? Colors.white : kInk,
+                                                              color: isSel ? kAccentOnSurface : kInk,
                                                             ),
                                                           ),
                                                           selected: isSel,
-                                                          selectedColor: kGreen,
+                                                          selectedColor: kAccentSurface,
+                                                          checkmarkColor: kAccentOnSurface,
                                                           backgroundColor: kSurfaceSubtle,
                                                           side: BorderSide(
-                                                            color: isSel ? kGreen : kBorder,
+                                                            color: isSel ? kAccentSurface : kBorder,
                                                           ),
                                                           shape: RoundedRectangleBorder(
                                                             borderRadius: BorderRadius.circular(10),
@@ -3154,11 +3245,11 @@ class _BookTabState extends State<BookTab> {
                                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                                         decoration: BoxDecoration(
                                                           color: isActiveTier
-                                                              ? kSuccess.withValues(alpha: isDark ? 0.22 : 0.12)
+                                                              ? kBrandAccent.withValues(alpha: isDark ? 0.16 : 0.10)
                                                               : kSurfaceSubtle,
                                                           borderRadius: BorderRadius.circular(10),
                                                           border: Border.all(
-                                                            color: isActiveTier ? kGreen : kBorder,
+                                                            color: isActiveTier ? kBrandAccent : kBorder,
                                                             width: isActiveTier ? 1.5 : 1,
                                                           ),
                                                         ),
@@ -3166,7 +3257,7 @@ class _BookTabState extends State<BookTab> {
                                                           mainAxisSize: MainAxisSize.min,
                                                           children: [
                                                             if (isActiveTier) ...[
-                                                              Icon(Icons.check_circle_rounded, color: kGreen, size: 14),
+                                                              Icon(Icons.check_circle_rounded, color: kBrandAccent, size: 14),
                                                               const SizedBox(width: 5),
                                                             ],
                                                             Text(
@@ -3174,9 +3265,7 @@ class _BookTabState extends State<BookTab> {
                                                               style: TextStyle(
                                                                 fontSize: 12,
                                                                 fontWeight: isActiveTier ? FontWeight.w800 : FontWeight.w600,
-                                                                color: isActiveTier
-                                                                    ? (isDark ? kGreenLight : kGreenDark)
-                                                                    : kMuted,
+                                                                color: isActiveTier ? kInk : kMuted,
                                                               ),
                                                             ),
                                                           ],
@@ -3214,7 +3303,7 @@ class _BookTabState extends State<BookTab> {
                                                             style: TextStyle(
                                                               fontSize: 14.5,
                                                               fontWeight: FontWeight.w900,
-                                                              color: kGreen,
+                                                              color: kBrandAccent,
                                                             ),
                                                           ),
                                                         ],
@@ -3255,10 +3344,10 @@ class _BookTabState extends State<BookTab> {
                                                           ),
                                                           Text(
                                                             '${formatMoney(deposit)} ${localized(widget.arabic, 'EGP', 'ج.م')}',
-                                                            style: const TextStyle(
+                                                            style: TextStyle(
                                                               fontSize: 13,
                                                               fontWeight: FontWeight.w800,
-                                                              color: Color(0xFF2563EB),
+                                                              color: kBrandAccent,
                                                             ),
                                                           ),
                                                         ],
@@ -3291,8 +3380,8 @@ class _BookTabState extends State<BookTab> {
                                                     ),
                                                   ),
                                                   style: FilledButton.styleFrom(
-                                                    backgroundColor: kGreen,
-                                                    foregroundColor: Colors.white,
+                                                    backgroundColor: kAccentSurface,
+                                                    foregroundColor: kAccentOnSurface,
                                                     padding: const EdgeInsets.symmetric(vertical: 14),
                                                     shape: RoundedRectangleBorder(
                                                       borderRadius: BorderRadius.circular(14),
@@ -3507,14 +3596,19 @@ class _BookTabState extends State<BookTab> {
                                             child: Row(
                                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                               children: [
-                                                Text(
-                                                  localized(widget.arabic, 'Total for $_sportsDurationMinutes min:', 'إجمالي المدة ($_sportsDurationMinutes دقيقة):'),
-                                                  style: TextStyle(
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: kMuted,
+                                                Expanded(
+                                                  child: Text(
+                                                    localized(widget.arabic, 'Total for $_sportsDurationMinutes min:', 'إجمالي المدة ($_sportsDurationMinutes دقيقة):'),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: kMuted,
+                                                    ),
                                                   ),
                                                 ),
+                                                const SizedBox(width: 8),
                                                 HagzyAnimatedValue(
                                                   valueKey: _sportsDurationMinutes,
                                                   child: Text(
@@ -3603,279 +3697,142 @@ class _BookTabState extends State<BookTab> {
                                           CrossAxisAlignment.stretch,
                                       children: [
                                         const Divider(height: 1),
-                                        // Section 2: Date & Time Picker
+                                        // Section 2: Unified Time Chooser (Date Strip + Shortcuts + Period Tabs + 3-Col Grid)
                                         Padding(
                                           key: _timeKeyFor(venue.id),
                                           padding: const EdgeInsets.fromLTRB(
                                               20, 18, 20, 10),
-                                          child: Builder(
-                                            builder: (context) {
-                                              final allSlots = _timesFor(
-                                                  venue, item, estimatedMinutes);
-                                              final morningSlots = allSlots
-                                                  .where((s) => s.start.hour < 13)
-                                                  .toList();
-                                              final afternoonSlots = allSlots
-                                                  .where((s) =>
-                                                      s.start.hour >= 13 &&
-                                                      s.start.hour < 17)
-                                                  .toList();
-                                              final eveningSlots = allSlots
-                                                  .where(
-                                                      (s) => s.start.hour >= 17)
-                                                  .toList();
-                                              return Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Row(
-                                                    children: [
-                                                      Expanded(
-                                                        child: Text(
-                                                          localized(
-                                                              widget.arabic,
-                                                              'Pick an Available Time',
-                                                              'اختر وقتاً متاحاً'),
-                                                          style:
-                                                              TextStyle(
-                                                            fontSize: 15.5,
-                                                            fontWeight:
-                                                                FontWeight.w900,
-                                                            color: kInk,
-                                                            letterSpacing: -0.2,
-                                                          ),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              HagzyTimeSlotPicker(
+                                                venue: venue,
+                                                item: item,
+                                                date: _date,
+                                                durationMinutes:
+                                                    estimatedMinutes,
+                                                bookings: widget.bookings,
+                                                selectedStart: _selectedStart,
+                                                arabic: widget.arabic,
+                                                onDateChanged: (selectedDate) {
+                                                  setState(() {
+                                                    _date = selectedDate;
+                                                    _selectedStart = null;
+                                                  });
+                                                },
+                                                onSelectTime: _selectTime,
+                                              ),
+                                              AnimatedSize(
+                                                duration: const Duration(
+                                                    milliseconds: 220),
+                                                curve: Curves.easeOutCubic,
+                                                alignment: Alignment.topCenter,
+                                                child: _selectedStart != null
+                                                    ? Container(
+                                                        margin: const EdgeInsets
+                                                            .only(top: 14),
+                                                        padding: const EdgeInsets
+                                                            .symmetric(
+                                                            horizontal: 14,
+                                                            vertical: 10),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: kObsidian,
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(
+                                                                      HagzyTokens
+                                                                          .radiusMedium),
+                                                          border: Border.all(
+                                                              color: kBrandAccent
+                                                                  .withValues(
+                                                                      alpha:
+                                                                          0.5)),
                                                         ),
-                                                      ),
-                                                      InkWell(
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(999),
-                                                        onTap: () async {
-                                                          final selectedDate =
-                                                              await showDatePicker(
-                                                            context: context,
-                                                            initialDate: _date
-                                                                    .isBefore(
-                                                                        DateTime
-                                                                            .now())
-                                                                ? DateTime
-                                                                    .now()
-                                                                : _date,
-                                                            firstDate:
-                                                                DateTime.now(),
-                                                            lastDate: DateTime
-                                                                    .now()
-                                                                .add(
-                                                                    const Duration(
-                                                                        days:
-                                                                            180)),
-                                                          );
-                                                          if (selectedDate !=
-                                                              null) {
-                                                            setState(() {
-                                                              _date =
-                                                                  selectedDate;
-                                                              _selectedStart =
-                                                                  null;
-                                                            });
-                                                          }
-                                                        },
-                                                        child: Container(
-                                                          padding:
-                                                              const EdgeInsets
-                                                                  .symmetric(
-                                                                  horizontal:
-                                                                      11,
-                                                                  vertical: 6),
-                                                          decoration:
-                                                              BoxDecoration(
-                                                            color: kPage,
-                                                            borderRadius:
-                                                                BorderRadius
-                                                                    .circular(
-                                                                        999),
-                                                            border: Border.all(
-                                                                color: kBorder),
-                                                          ),
-                                                          child: Row(
-                                                            mainAxisSize:
-                                                                MainAxisSize
-                                                                    .min,
-                                                            children: [
-                                                              Icon(
-                                                                  Icons
-                                                                      .calendar_month_rounded,
-                                                                  size: 15,
-                                                                  color:
-                                                                      kGreen),
-                                                              const SizedBox(
-                                                                  width: 5),
-                                                              Text(
-                                                                '${_date.day}/${_date.month}/${_date.year}',
+                                                        child: Row(
+                                                          children: [
+                                                            Icon(
+                                                              Icons
+                                                                  .check_circle_rounded,
+                                                              color:
+                                                                  kBrandAccent,
+                                                              size: 18,
+                                                            ),
+                                                            const SizedBox(
+                                                                width: 8),
+                                                            Expanded(
+                                                              child: Text(
+                                                                '${TimeOfDay.fromDateTime(_selectedStart!).format(context)} · ${item.name}',
                                                                 style:
-                                                                    const TextStyle(
-                                                                  fontSize:
-                                                                      12.0,
+                                                                    hagzyMonoStyle(
+                                                                  color: Colors
+                                                                      .white,
                                                                   fontWeight:
                                                                       FontWeight
                                                                           .w800,
+                                                                  fontSize:
+                                                                      12.5,
+                                                                  arabic: widget
+                                                                      .arabic,
                                                                 ),
+                                                                maxLines: 1,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
                                                               ),
-                                                            ],
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  const SizedBox(height: 14),
-                                                  _buildDateStrip(widget.arabic),
-                                                  AnimatedSize(
-                                                    duration: const Duration(
-                                                        milliseconds: 220),
-                                                    curve: Curves.easeOutCubic,
-                                                    alignment:
-                                                        Alignment.topCenter,
-                                                    child: _selectedStart != null
-                                                        ? Container(
-                                                            margin:
-                                                                const EdgeInsets
-                                                                    .only(
-                                                                    top: 12),
-                                                            padding:
-                                                                const EdgeInsets
+                                                            ),
+                                                            const SizedBox(
+                                                                width: 8),
+                                                            FilledButton(
+                                                              style: FilledButton
+                                                                  .styleFrom(
+                                                                backgroundColor:
+                                                                    kVermilion,
+                                                                foregroundColor:
+                                                                    Colors
+                                                                        .white,
+                                                                visualDensity:
+                                                                    VisualDensity
+                                                                        .compact,
+                                                                padding: const EdgeInsets
                                                                     .symmetric(
                                                                     horizontal:
                                                                         14,
                                                                     vertical:
-                                                                        10),
-                                                            decoration:
-                                                                BoxDecoration(
-                                                              color: kObsidian,
-                                                              borderRadius:
-                                                                  BorderRadius
-                                                                      .circular(
-                                                                          HagzyTokens
-                                                                              .radiusMedium),
-                                                              border: Border.all(
-                                                                  color: kBrandAccent
-                                                                      .withValues(
-                                                                          alpha:
-                                                                              0.5)),
+                                                                        8),
+                                                                shape: RoundedRectangleBorder(
+                                                                    borderRadius:
+                                                                        BorderRadius.circular(HagzyTokens
+                                                                            .radiusSmall)),
+                                                              ),
+                                                              onPressed: () =>
+                                                                  widget.onBook(
+                                                                      venue,
+                                                                      item,
+                                                                      _selectedStart!,
+                                                                      _headcount),
+                                                              child: Text(
+                                                                localized(
+                                                                    widget
+                                                                        .arabic,
+                                                                    'Reserve Now',
+                                                                    'احجز الآن'),
+                                                                style:
+                                                                    const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w900,
+                                                                  fontSize: 12,
+                                                                ),
+                                                              ),
                                                             ),
-                                                            child: Row(
-                                                              children: [
-                                                                Icon(
-                                                                  Icons
-                                                                      .check_circle_rounded,
-                                                                  color: kBrandAccent,
-                                                                  size: 18,
-                                                                ),
-                                                                const SizedBox(
-                                                                    width: 8),
-                                                                Expanded(
-                                                                  child: Text(
-                                                                    '${TimeOfDay.fromDateTime(_selectedStart!).format(context)} · ${item.name}',
-                                                                    style:
-                                                                        hagzyMonoStyle(
-                                                                      color: Colors
-                                                                          .white,
-                                                                      fontWeight:
-                                                                          FontWeight
-                                                                              .w800,
-                                                                      fontSize:
-                                                                          12.5,
-                                                                      arabic: widget
-                                                                          .arabic,
-                                                                    ),
-                                                                    maxLines: 1,
-                                                                    overflow:
-                                                                        TextOverflow
-                                                                            .ellipsis,
-                                                                  ),
-                                                                ),
-                                                                const SizedBox(
-                                                                    width: 8),
-                                                                FilledButton(
-                                                                  style: FilledButton
-                                                                      .styleFrom(
-                                                                    backgroundColor:
-                                                                        kVermilion,
-                                                                    foregroundColor:
-                                                                        Colors.white,
-                                                                    visualDensity:
-                                                                        VisualDensity
-                                                                            .compact,
-                                                                    padding: const EdgeInsets
-                                                                        .symmetric(
-                                                                        horizontal:
-                                                                            14,
-                                                                        vertical:
-                                                                            8),
-                                                                    shape: RoundedRectangleBorder(
-                                                                        borderRadius:
-                                                                            BorderRadius.circular(
-                                                                                HagzyTokens.radiusSmall)),
-                                                                  ),
-                                                                  onPressed: () =>
-                                                                      widget.onBook(
-                                                                          venue,
-                                                                          item,
-                                                                          _selectedStart!,
-                                                                          _headcount),
-                                                                  child: Text(
-                                                                    localized(
-                                                                        widget
-                                                                            .arabic,
-                                                                        'Reserve Now',
-                                                                        'احجز الآن'),
-                                                                    style:
-                                                                        const TextStyle(
-                                                                      fontWeight:
-                                                                          FontWeight
-                                                                              .w900,
-                                                                      fontSize:
-                                                                          12,
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                              ],
-                                                            ),
-                                                          )
-                                                        : const SizedBox.shrink(),
-                                                  ),
-                                                  const SizedBox(height: 16),
-                                                  _buildTimeSlotGroup(
-                                                    title: localized(
-                                                        widget.arabic,
-                                                        'Morning (10 AM - 1 PM)',
-                                                        'الصباح (١٠ ص - ١ م)'),
-                                                    icon: Icons.wb_sunny_rounded,
-                                                    slots: morningSlots,
-                                                    arabic: widget.arabic,
-                                                  ),
-                                                  _buildTimeSlotGroup(
-                                                    title: localized(
-                                                        widget.arabic,
-                                                        'Afternoon (1 PM - 5 PM)',
-                                                        'بعد الظهر (١ م - ٥ م)'),
-                                                    icon: Icons
-                                                        .wb_twilight_rounded,
-                                                    slots: afternoonSlots,
-                                                    arabic: widget.arabic,
-                                                  ),
-                                                  _buildTimeSlotGroup(
-                                                    title: localized(
-                                                        widget.arabic,
-                                                        'Evening & Night (5 PM - 10 PM)',
-                                                        'المساء والليل (٥ م - ١٠ م)'),
-                                                    icon: Icons
-                                                        .nightlight_round,
-                                                    slots: eveningSlots,
-                                                    arabic: widget.arabic,
-                                                  ),
-                                                ],
-                                              );
-                                            },
+                                                          ],
+                                                        ),
+                                                      )
+                                                    : const SizedBox.shrink(),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                         const Divider(height: 1),
@@ -4026,32 +3983,15 @@ class _BookTabState extends State<BookTab> {
   }
 
   List<TimeSlot> _timesFor(Venue venue, VenueItem item, int durationMinutes) {
-    final slots = <TimeSlot>[];
-    final day = DateTime(_date.year, _date.month, _date.day);
-    final openMin = (venue.openHour.clamp(6, 20)) * 60;
-    final closeMin = (venue.closeHour.clamp(openMin ~/ 60 + 1, 23)) * 60;
-    for (var minutes = openMin; minutes <= closeMin; minutes += 30) {
-      final start = day.add(Duration(minutes: minutes));
-      final end = start.add(Duration(minutes: durationMinutes));
-      final isPast = !start.isAfter(DateTime.now());
-      final overlap = widget.bookings
-          .where((booking) =>
-              booking.blocksAvailability &&
-              booking.venueId == venue.id &&
-              booking.itemId == item.id &&
-              start.isBefore(booking.endsAt) &&
-              end.isAfter(booking.startsAt))
-          .firstOrNull;
-      final isBooked = overlap != null;
-      final isHold = overlap?.isPendingPayment ?? false;
-      slots.add(TimeSlot(
-        start: start,
-        label:
-            '${TimeOfDay.fromDateTime(start).format(context)}${isBooked ? (isHold ? ' · Held' : ' · Booked') : ''}',
-        available: !isPast && !isBooked,
-      ));
-    }
-    return slots;
+    return buildVenueTimeSlots(
+      context: context,
+      venue: venue,
+      item: item,
+      date: _date,
+      durationMinutes: durationMinutes,
+      bookings: widget.bookings,
+      arabic: widget.arabic,
+    );
   }
 
   void _selectCategory(VenueType? type) {
@@ -4093,242 +4033,6 @@ class _BookTabState extends State<BookTab> {
     return venue.items
         .map((item) => item.hourlyRate)
         .reduce((a, b) => a < b ? a : b);
-  }
-
-  String _dayLabel(DateTime date, bool arabic) {
-    final now = DateTime.now();
-    final isToday =
-        date.year == now.year && date.month == now.month && date.day == now.day;
-    final tomorrow = DateTime(now.year, now.month, now.day + 1);
-    final isTomorrow = date.year == tomorrow.year &&
-        date.month == tomorrow.month &&
-        date.day == tomorrow.day;
-    if (isToday) return localized(arabic, 'Today', 'اليوم');
-    if (isTomorrow) return localized(arabic, 'Tomorrow', 'غداً');
-    final weekdaysEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    final weekdaysAr = [
-      'الاثنين',
-      'الثلاثاء',
-      'الأربعاء',
-      'الخميس',
-      'الجمعة',
-      'السبت',
-      'الأحد'
-    ];
-    return localized(
-        arabic, weekdaysEn[date.weekday - 1], weekdaysAr[date.weekday - 1]);
-  }
-
-  String _monthLabel(int month, bool arabic) {
-    const monthsEn = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec'
-    ];
-    const monthsAr = [
-      'يناير',
-      'فبراير',
-      'مارس',
-      'أبريل',
-      'مايو',
-      'يونيو',
-      'يوليو',
-      'أغسطس',
-      'سبتمبر',
-      'أكتوبر',
-      'نوفمبر',
-      'ديسمبر'
-    ];
-    return localized(arabic, monthsEn[month - 1], monthsAr[month - 1]);
-  }
-
-  Widget _buildDateStrip(bool arabic) {
-    final isDark =
-        Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
-    final today = DateTime.now();
-    // Calculate calendar dates without 24h DST duplication
-    final days = List.generate(
-      14,
-      (index) => DateTime(today.year, today.month, today.day + index),
-    );
-    return SizedBox(
-      height: 88,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        itemCount: days.length,
-        itemBuilder: (context, index) {
-          final d = days[index];
-          final isSelected = d.year == _date.year &&
-              d.month == _date.month &&
-              d.day == _date.day;
-          final selBg = isDark ? kVermilion : kObsidian;
-          const selFg = Colors.white;
-          final selSub = Colors.white.withValues(alpha: 0.78);
-          return Padding(
-            padding: const EdgeInsetsDirectional.only(end: 8),
-            child: HagzyInteractiveSurface(
-              hoverLift: 1.5,
-              pressScale: 0.94,
-              onTap: () {
-                setState(() {
-                  _date = d;
-                  _selectedStart = null;
-                });
-              },
-              builder: (context, hovered, _) => AnimatedContainer(
-                duration: HagzyMotion.durationMicro,
-                curve: HagzyMotion.curveSnappy,
-                width: 68,
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                decoration: BoxDecoration(
-                  color: isSelected ? selBg : kPanel,
-                  borderRadius: BorderRadius.circular(HagzyTokens.radiusSmall),
-                  border: Border.all(
-                    color: isSelected
-                        ? selBg
-                        : (hovered ? kBorderStrong : kBorder),
-                    width: isSelected ? 1.5 : 1.1,
-                  ),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _dayLabel(d, arabic),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.1,
-                        fontWeight:
-                            isSelected ? FontWeight.w800 : FontWeight.w600,
-                        color: isSelected ? selSub : kMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${d.day}'.padLeft(2, '0'),
-                      style: hagzyMonoStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.5,
-                        color: isSelected ? selFg : kInk,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _monthLabel(d.month, arabic),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.0,
-                        height: 1.1,
-                        fontWeight:
-                            isSelected ? FontWeight.w700 : FontWeight.w500,
-                        color: isSelected ? selSub : kMuted,
-                      ),
-                    ),
-                    if (isSelected) ...[
-                      const SizedBox(height: 4),
-                      Container(
-                        width: 16,
-                        height: 2.5,
-                        color: isDark ? Colors.white : kVermilion,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildTimeSlotGroup({
-    required String title,
-    required IconData icon,
-    required List<TimeSlot> slots,
-    required bool arabic,
-  }) {
-    if (slots.isEmpty) return const SizedBox.shrink();
-    final availableCount = slots.where((s) => s.available).length;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              children: [
-                Icon(icon, size: 15, color: kMuted),
-                const SizedBox(width: 6),
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: kMuted,
-                    letterSpacing: arabic ? 0 : 0.2,
-                  ),
-                ),
-                const Spacer(),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: availableCount > 0
-                        ? kGreenLight.withValues(alpha: 0.1)
-                        : Colors.grey.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    availableCount > 0
-                        ? localized(arabic, '$availableCount available',
-                            '$availableCount متاح')
-                        : (slots.isNotEmpty &&
-                                slots.every(
-                                    (s) => !s.start.isAfter(DateTime.now()))
-                            ? localized(arabic, 'Passed today', 'انتهى اليوم')
-                            : localized(arabic, 'Fully booked', 'مكتمل')),
-                    style: TextStyle(
-                      fontSize: 12.0,
-                      fontWeight: FontWeight.w700,
-                      color: availableCount > 0 ? kGreen : kMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: slots.map((slot) {
-              final selected = _selectedStart == slot.start;
-              return TimeSlotPill(
-                label: slot.label,
-                selected: selected,
-                available: slot.available,
-                onTap: slot.available ? () => _selectTime(slot.start) : null,
-              );
-            }).toList(),
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -4582,101 +4286,6 @@ class ReservationQuote extends StatelessWidget {
   }
 }
 
-class TimeSlot {
-  const TimeSlot({
-    required this.start,
-    required this.label,
-    required this.available,
-  });
-  final DateTime start;
-  final String label;
-  final bool available;
-}
-
-class TimeSlotPill extends StatelessWidget {
-  const TimeSlotPill({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.available,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final bool available;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark =
-        Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
-    final selBg = isDark ? kVermilion : kObsidian;
-    const selFg = Colors.white;
-    return HagzyInteractiveSurface(
-      enabled: available,
-      hoverLift: 1.0,
-      pressScale: 0.96,
-      haptic: HagzyHapticStyle.selection,
-      onTap: onTap,
-      builder: (context, hovered, _) => AnimatedContainer(
-        duration: HagzyMotion.durationMicro,
-        curve: HagzyMotion.curveSnappy,
-        constraints: const BoxConstraints(minHeight: 44),
-        decoration: BoxDecoration(
-          color: selected
-              ? selBg
-              : available
-                  ? kPanel
-                  : kSurfaceSubtle.withValues(alpha: 0.75),
-          borderRadius: BorderRadius.circular(HagzyTokens.radiusSmall),
-          border: Border.all(
-            color: selected
-                ? selBg
-                : available
-                    ? (hovered ? kBorderStrong : kBorder)
-                    : kBorder.withValues(alpha: 0.55),
-            width: selected ? 1.5 : 1.0,
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (selected || !available) ...[
-                Icon(
-                  selected
-                      ? Icons.check_rounded
-                      : Icons.lock_clock_outlined,
-                  size: 13,
-                  color: selected
-                      ? Colors.white
-                      : kMuted.withValues(alpha: 0.65),
-                ),
-                const SizedBox(width: 5),
-              ],
-              Text(
-                label,
-                style: hagzyMonoStyle(
-                  color: selected
-                      ? selFg
-                      : available
-                          ? kInk
-                          : kMuted.withValues(alpha: 0.60),
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
-                  arabic: isArabicMode,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class CustomerAreaBar extends StatelessWidget {
   const CustomerAreaBar({
     super.key,
@@ -4906,6 +4515,14 @@ class CustomerHero extends StatelessWidget {
             localized(arabic, 'Focus desks, private pods & meeting rooms',
                 'مكاتب هادئة، غرف اجتماعات ومساحات عمل مشتركة'),
           ),
+        VenueType.fitness => (
+            Icons.fitness_center_rounded,
+            localized(arabic, 'Gym & Personal Trainers',
+                'الجيم والمدربين الشخصيين'),
+            localized(arabic,
+                'Gym day passes, fitness zones & 1-on-1 personal coaches',
+                'تذاكر دخول جيم، صالات لياقة ومدربين شخصيين'),
+          ),
         null => (
             Icons.explore_rounded,
             _defaultHomeTitle,
@@ -4924,46 +4541,7 @@ class CustomerHero extends StatelessWidget {
           ),
       };
 
-  Widget? _buildWalletPill() {
-    if (!isSignedIn || walletBalance == null) return null;
-    final pill = Container(
-      key: const Key('concierge_wallet_pill'),
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-      decoration: BoxDecoration(
-        color: kPanel,
-        borderRadius: BorderRadius.circular(HagzyTokens.radiusFull),
-        border: Border.all(color: kBorder, width: 1.0),
-        boxShadow: HagzyTheme.subtleShadow,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.account_balance_wallet_rounded,
-            size: 15,
-            color: kBrandAccent,
-          ),
-          const SizedBox(width: 6),
-          Text(
-            '${formatMoney(walletBalance!)} ${localized(arabic, 'EGP', 'ج.م')}',
-            style: hagzyMonoStyle(
-              color: kInk,
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              arabic: arabic,
-            ),
-          ),
-        ],
-      ),
-    );
-    if (onWalletTap == null) return pill;
-    return HagzyTap(
-      scaleDown: 0.95,
-      haptic: HagzyHapticStyle.selection,
-      onTap: onWalletTap,
-      child: pill,
-    );
-  }
+  Widget? _buildWalletPill() => null;
 
   @override
   Widget build(BuildContext context) {
@@ -5408,6 +4986,8 @@ class VenueBrowseCard extends StatelessWidget {
                 'https://images.unsplash.com/photo-1593305841991-05c297ba4575?auto=format&fit=crop&w=640&q=75',
               VenueType.workspace =>
                 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=640&q=75',
+              VenueType.fitness =>
+                'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?auto=format&fit=crop&w=640&q=75',
             };
 
   @override
@@ -5442,6 +5022,9 @@ class VenueBrowseCard extends StatelessWidget {
       VenueType.workspace => itemCount == 1
           ? localized(arabic, 'Desk', 'مقعد')
           : localized(arabic, 'Desks', 'مقاعد'),
+      VenueType.fitness => itemCount == 1
+          ? localized(arabic, 'Session', 'حصة')
+          : localized(arabic, 'Sessions', 'حصص'),
     };
     final ratingStr = venue.rating.toStringAsFixed(1);
     final hasReviews = venue.reviews.isNotEmpty;
@@ -5538,6 +5121,8 @@ class VenueBrowseCard extends StatelessWidget {
                                 localized(arabic, 'Entertainment', 'ترفيه وألعاب'),
                               VenueType.workspace =>
                                 localized(arabic, 'Workspaces', 'مساحات عمل'),
+                              VenueType.fitness =>
+                                localized(arabic, 'Gym & PT', 'جيم ومدربين'),
                             },
                             style: const TextStyle(
                               color: Colors.white,
@@ -6395,10 +5980,14 @@ class _VenueDetailsSheetState extends State<_VenueDetailsSheet> {
                           arabic,
                           venue.type == VenueType.salon
                               ? 'Chairs & Stations (${venue.items.length})'
-                              : 'Rooms & Courts (${venue.items.length})',
+                              : (venue.type == VenueType.fitness
+                                  ? 'Sessions & Trainers (${venue.items.length})'
+                                  : 'Rooms & Courts (${venue.items.length})'),
                           venue.type == VenueType.salon
                               ? 'الكراسي والمحطات (${venue.items.length})'
-                              : 'الغرف والملاعب (${venue.items.length})',
+                              : (venue.type == VenueType.fitness
+                                  ? 'الحصص والمدربين (${venue.items.length})'
+                                  : 'الغرف والملاعب (${venue.items.length})'),
                         ),
                         style: TextStyle(
                             fontWeight: FontWeight.w800,

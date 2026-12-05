@@ -356,7 +356,7 @@ String governorateName(String english, bool arabic) {
   return arabic ? governorate.$2 : governorate.$1;
 }
 
-enum VenueType { sports, salon, lounge, workspace }
+enum VenueType { sports, salon, lounge, workspace, fitness }
 
 extension VenueTypeLabel on VenueType {
   String get label => switch (this) {
@@ -364,6 +364,7 @@ extension VenueTypeLabel on VenueType {
         VenueType.salon => 'Hair Salon / Barbershop',
         VenueType.lounge => 'PS5 / Billiards / Ping Pong Lounge',
         VenueType.workspace => 'Coworking / Study Workspace',
+        VenueType.fitness => 'Gym & Personal Training',
       };
 
   IconData get icon => switch (this) {
@@ -371,6 +372,7 @@ extension VenueTypeLabel on VenueType {
         VenueType.salon => Icons.content_cut,
         VenueType.lounge => Icons.sports_esports,
         VenueType.workspace => Icons.workspaces_rounded,
+        VenueType.fitness => Icons.fitness_center_rounded,
       };
 }
 
@@ -777,6 +779,24 @@ const List<SubCategoryDef> kAllSubCategories = [
     icon: Icons.workspaces_rounded,
     emoji: 'workspace',
   ),
+
+  // Gym & Personal Trainers
+  SubCategoryDef(
+    id: 'gym',
+    parentType: VenueType.fitness,
+    englishTitle: 'Gyms & Day Passes',
+    arabicTitle: 'جيم وتدريب',
+    icon: Icons.fitness_center_rounded,
+    emoji: 'gym',
+  ),
+  SubCategoryDef(
+    id: 'personal_trainer',
+    parentType: VenueType.fitness,
+    englishTitle: 'Personal Trainers',
+    arabicTitle: 'مدربين شخصيين',
+    icon: Icons.sports_gymnastics_rounded,
+    emoji: 'personal_trainer',
+  ),
 ];
 
 SubCategoryDef? findSubCategoryDef(String id) {
@@ -948,6 +968,28 @@ class Venue {
       if (detected.isEmpty) detected.add('playstation');
     } else if (type == VenueType.workspace) {
       detected.add('workspace');
+    } else if (type == VenueType.fitness) {
+      if (text.contains('trainer') ||
+          text.contains('personal') ||
+          text.contains('coach') ||
+          text.contains('pt ') ||
+          text.contains(' pt') ||
+          text.contains('مدرب') ||
+          text.contains('كوتش') ||
+          text.contains('شخصي')) {
+        detected.add('personal_trainer');
+      }
+      if (text.contains('gym') ||
+          text.contains('fitness') ||
+          text.contains('crossfit') ||
+          text.contains('workout') ||
+          text.contains('جيم') ||
+          text.contains('لياقة') ||
+          text.contains('فيتنس') ||
+          text.contains('حديد') ||
+          detected.isEmpty) {
+        detected.add('gym');
+      }
     }
     return detected.toList();
   }
@@ -1099,6 +1141,17 @@ class Venue {
       if (str == 'salon' || str == 'barber' || str == 'grooming') return VenueType.salon;
       if (str == 'lounge' || str == 'playstation' || str == 'entertainment' || str == 'gaming' || str == 'billiards') return VenueType.lounge;
       if (str == 'workspace' || str == 'coworking' || str == 'study' || str == 'office') return VenueType.workspace;
+      if (str == 'fitness' ||
+          str == 'gym' ||
+          str == 'personal_trainer' ||
+          str == 'personal-trainer' ||
+          str == 'pt' ||
+          str == 'trainer' ||
+          str == 'coach' ||
+          str == 'crossfit' ||
+          str == 'training') {
+        return VenueType.fitness;
+      }
       for (final t in VenueType.values) {
         if (t.name.toLowerCase() == str) return t;
       }

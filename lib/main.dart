@@ -870,7 +870,13 @@ class _HagzyHomeState extends State<HagzyHome> {
 
   void _handleTabSelected(int index, {required bool isCustomer}) {
     if (_tab == index) return;
-    setState(() => _tab = index);
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      if (isCustomer && index != 1) {
+        _targetVenueId = null;
+      }
+      _tab = index;
+    });
     if (isCustomer &&
         index == 2 &&
         (_customerSignedIn ||
@@ -1327,15 +1333,94 @@ class _HagzyHomeState extends State<HagzyHome> {
     }
   }
 
+  static const Set<String> _supportedPartnerVenueTypes = {
+    'padel',
+    'salon',
+    'playstation',
+    'workspace',
+    'gym',
+    'personal_trainer',
+  };
+
+  void _populatePartnerFormFromRequest(Map<String, dynamic>? req) {
+    final ownerName =
+        (req?['ownerName'] ?? req?['owner_name'] ?? _savedCustomerName)
+            .toString()
+            .trim();
+    final venueName =
+        (req?['venueName'] ?? req?['venue_name'] ?? '').toString().trim();
+    var rawType = (req?['venueType'] ?? req?['category'] ?? 'padel')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (rawType == 'fitness') rawType = 'gym';
+    if (!_supportedPartnerVenueTypes.contains(rawType)) {
+      rawType = 'padel';
+    }
+    final city = (req?['city'] ?? '').toString().trim();
+    final address = (req?['address'] ?? '').toString().trim();
+    final extra = req?['extra'];
+    final notes = (req?['notes'] ??
+            (extra is Map ? extra['notes'] : null) ??
+            '')
+        .toString()
+        .trim();
+
+    _partnerOwnerNameController.text = ownerName;
+    _partnerVenueNameController.text = venueName;
+    _partnerVenueType = rawType;
+    _partnerCityController.text = city.isNotEmpty ? city : 'Cairo';
+    _partnerAddressController.text = address;
+    _partnerNotesController.text = notes;
+  }
+
+  Future<void> _syncPartnerStatusOnLoginOpen() async {
+    final token = _customerToken;
+    if (!_api.isConfigured || token == null || token.isEmpty) return;
+    try {
+      final me = await _api.getMyPartnerRequest(token: token);
+      if (!mounted) return;
+      final isOwner = me['isOwner'] == true ||
+          me['isAdmin'] == true ||
+          me['role'] == 'owner';
+      final isPartner = me['isPartner'] == true;
+      final nextRole = me['role'] as String? ?? _savedUserRole;
+      final nextStatus = me['partnerStatus'] as String? ?? _savedPartnerStatus;
+      final nextReq = me['request'] is Map
+          ? Map<String, dynamic>.from(me['request'] as Map)
+          : _myPartnerRequest;
+      setState(() {
+        _savedUserRole = nextRole;
+        _savedPartnerStatus = nextStatus;
+        _myPartnerRequest = nextReq;
+        if (nextStatus == 'rejected' && nextReq != null) {
+          _populatePartnerFormFromRequest(nextReq);
+        }
+      });
+      if ((isOwner || isPartner) && _mode == 'adminLogin') {
+        await _refreshPartnerApprovalStatus();
+      }
+    } catch (_) {}
+  }
+
   Future<void> _submitPartnerRequest() async {
+    final ar = _language == 'AR' || kAppLanguage.value == 'AR';
     final token = _customerToken;
     final venueName = _partnerVenueNameController.text.trim();
     if (token == null || token.isEmpty) {
-      setState(() => _loginError = 'Please verify your email or phone first.');
+      setState(() => _loginError = localized(
+            ar,
+            'Please verify your email or phone first.',
+            'يرجى تأكيد بريدك الإلكتروني أو رقم هاتفك أولاً.',
+          ));
       return;
     }
-    if (venueName.isEmpty) {
-      setState(() => _loginError = 'Please enter your venue name.');
+    if (venueName.length < 2) {
+      setState(() => _loginError = localized(
+            ar,
+            'Please enter a venue name (at least 2 characters).',
+            'يرجى إدخال اسم المكان (حرفين على الأقل).',
+          ));
       return;
     }
     setState(() {
@@ -1370,7 +1455,11 @@ class _HagzyHomeState extends State<HagzyHome> {
       );
       if (!mounted) return;
       setState(() => _working = false);
-      _snack('Request submitted! Your venue dashboard will unlock once verified.');
+      _snack(localized(
+        ar,
+        'Request submitted! Your venue dashboard will unlock once verified.',
+        'تم إرسال الطلب! ستُفتح لوحة تحكم مكانك بمجرد المراجعة والاعتماد.',
+      ));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1381,6 +1470,7 @@ class _HagzyHomeState extends State<HagzyHome> {
   }
 
   Future<void> _refreshPartnerApprovalStatus() async {
+    final ar = _language == 'AR' || kAppLanguage.value == 'AR';
     final token = _customerToken ?? _adminToken;
     if (!_api.isConfigured || token == null || token.isEmpty) return;
     setState(() {
@@ -1389,7 +1479,9 @@ class _HagzyHomeState extends State<HagzyHome> {
     });
     try {
       final me = await _api.getMyPartnerRequest(token: token);
-      final isOwner = me['isOwner'] == true || me['isAdmin'] == true;
+      final isOwner = me['isOwner'] == true ||
+          me['isAdmin'] == true ||
+          me['role'] == 'owner';
       final isPartner = me['isPartner'] == true;
       final freshToken = (me['token'] as String?) ?? token;
       _savedUserRole = me['role'] as String? ?? _savedUserRole;
@@ -1430,8 +1522,45 @@ class _HagzyHomeState extends State<HagzyHome> {
         return;
       }
       if (!mounted) return;
+      if (_savedPartnerStatus == 'rejected') {
+        _populatePartnerFormFromRequest(_myPartnerRequest);
+        final reason = (_myPartnerRequest?['rejectionReason'] ??
+                _myPartnerRequest?['rejection_reason'] ??
+                '')
+            .toString()
+            .trim();
+        setState(() {
+          _working = false;
+          _partnerConfirmedInterest = true;
+          _partnerShowRequestForm = true;
+          _loginError = reason.isNotEmpty
+              ? localized(
+                  ar,
+                  'Previous request needs changes: $reason',
+                  'الطلب السابق يحتاج تعديل: $reason',
+                )
+              : localized(
+                  ar,
+                  'Your previous request was declined. Please update your details and resubmit.',
+                  'تم رفض طلبك السابق. يرجى تعديل البيانات وإعادة الإرسال.',
+                );
+        });
+        return;
+      }
       setState(() => _working = false);
-      _snack('Your request is still pending verification.');
+      if (_savedPartnerStatus == 'none') {
+        _snack(localized(
+          ar,
+          'No partner request has been submitted yet.',
+          'لم يتم إرسال طلب شراكة حتى الآن.',
+        ));
+      } else {
+        _snack(localized(
+          ar,
+          'Your request is still pending verification.',
+          'طلبك ما زال قيد المراجعة والتوثيق.',
+        ));
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1554,11 +1683,23 @@ class _HagzyHomeState extends State<HagzyHome> {
     }
     if (!_isAuthorizedAdmin) {
       setState(() {
-        _partnerConfirmedInterest = false;
-        _partnerShowRequestForm = false;
+        _partnerConfirmedInterest = _savedPartnerStatus == 'rejected';
+        _partnerShowRequestForm = _savedPartnerStatus == 'rejected';
+        _adminShowPasswordAuth = false;
+        _adminShowPhoneAuth = false;
+        _adminPhoneCodeSent = false;
         _mode = 'adminLogin';
         _loginError = null;
       });
+      if (_savedPartnerStatus == 'rejected' && _myPartnerRequest != null) {
+        _populatePartnerFormFromRequest(_myPartnerRequest);
+      }
+      if (_customerSignedIn &&
+          _customerToken != null &&
+          _customerToken!.isNotEmpty &&
+          _api.isConfigured) {
+        unawaited(_syncPartnerStatusOnLoginOpen());
+      }
       return;
     }
     final token = _adminToken ?? _customerToken;
@@ -1815,12 +1956,16 @@ class _HagzyHomeState extends State<HagzyHome> {
               ? Map<String, dynamic>.from(me['request'] as Map)
               : null;
         } catch (_) {}
+        if (_savedPartnerStatus == 'rejected') {
+          _populatePartnerFormFromRequest(_myPartnerRequest);
+        }
         if (!mounted) return;
         setState(() {
           _working = false;
           _adminShowPhoneAuth = false;
           _adminPhoneCodeSent = false;
-          _partnerShowRequestForm = _savedPartnerStatus != 'pending';
+          _partnerConfirmedInterest = _savedPartnerStatus == 'rejected';
+          _partnerShowRequestForm = _savedPartnerStatus == 'rejected';
           _mode = 'adminLogin';
         });
         return;
@@ -1949,9 +2094,13 @@ class _HagzyHomeState extends State<HagzyHome> {
               ? Map<String, dynamic>.from(me['request'] as Map)
               : null;
         } catch (_) {}
+        if (_savedPartnerStatus == 'rejected') {
+          _populatePartnerFormFromRequest(_myPartnerRequest);
+        }
         if (!mounted) return;
         setState(() {
-          _partnerShowRequestForm = _savedPartnerStatus != 'pending';
+          _partnerConfirmedInterest = _savedPartnerStatus == 'rejected';
+          _partnerShowRequestForm = _savedPartnerStatus == 'rejected';
           _mode = 'adminLogin';
         });
         return;
@@ -2059,7 +2208,7 @@ class _HagzyHomeState extends State<HagzyHome> {
           text,
           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
         ),
-        backgroundColor: error ? kError : kSnackBarBg,
+        backgroundColor: error ? kErrorSnackBarBg : kSnackBarBg,
       ),
     );
   }
@@ -2254,6 +2403,7 @@ class _HagzyHomeState extends State<HagzyHome> {
       VenueType.salon => ['Barber / chair'],
       VenueType.lounge => ['PS5 room', 'Billiards table', 'Ping-pong table'],
       VenueType.workspace => ['Desk / pod', 'Meeting room'],
+      VenueType.fitness => ['Gym Day Pass', '1-on-1 PT Session', 'Group Class', 'Private Training Zone'],
     };
     var kind = kinds.first;
     final result = await showHagzyAdaptiveModal<VenueItem>(
@@ -2581,8 +2731,6 @@ class _HagzyHomeState extends State<HagzyHome> {
         : (venue.type == VenueType.salon
             ? localized(arabic, 'Any available specialist', 'أي مصفف متاح')
             : '');
-    var useWallet = false;
-    var walletDeducted = 0.0;
     var reminderOffsetMinutes = 120;
     final isPerPerson = item.pricingMode == 'per_person_tiered' ||
         (item.pricingTiers != null && item.pricingTiers!.isNotEmpty) ||
@@ -2590,10 +2738,6 @@ class _HagzyHomeState extends State<HagzyHome> {
     final minCap = item.minCapacity ?? (isPerPerson ? 2 : 1);
     final maxCap = item.maxCapacity ?? (isPerPerson ? 15 : 20);
     var headcount = (initialHeadcount ?? minCap).clamp(minCap, maxCap);
-    double walletBalance = 0.0;
-    try {
-      walletBalance = await HagzyWallet.getBalance();
-    } catch (_) {}
     final selectedServices = <String>{};
     DateTime startsAt() => DateTime(
           date.year,
@@ -2683,28 +2827,35 @@ class _HagzyHomeState extends State<HagzyHome> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                    // Breadfast / Talabat Date & Time Summary Pill Card
+                    // Unified Date & Time Summary Pill Card (opens HagzyTimeSlotPicker sheet)
                     InkWell(
                       onTap: () async {
-                        final chosen = await showDatePicker(
+                        final picked = await showHagzyTimePickerSheet(
                           context: context,
-                          initialDate: date.isBefore(DateTime.now())
-                              ? DateTime.now()
-                              : date,
-                          firstDate: DateTime.now(),
-                          lastDate:
-                              DateTime.now().add(const Duration(days: 365)),
+                          venue: venue,
+                          item: item,
+                          durationMinutes: duration(),
+                          bookings: _bookings,
+                          initialDate: date,
+                          initialSelectedStart: DateTime(
+                            date.year,
+                            date.month,
+                            date.day,
+                            time.hour,
+                            time.minute,
+                          ),
+                          arabic: arabic,
                         );
-                        if (chosen != null) {
-                          setDialogState(() => date = chosen);
-                          if (!context.mounted) return;
-                          final chosenTime = await showTimePicker(
-                            context: context,
-                            initialTime: time,
-                          );
-                          if (chosenTime != null) {
-                            setDialogState(() => time = chosenTime);
-                          }
+                        if (picked != null && context.mounted) {
+                          setDialogState(() {
+                            date = DateTime(
+                              picked.year,
+                              picked.month,
+                              picked.day,
+                            );
+                            time = TimeOfDay.fromDateTime(picked);
+                            dialogError = null;
+                          });
                         }
                       },
                       borderRadius: BorderRadius.circular(20),
@@ -2770,7 +2921,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                                 style: TextStyle(
                                   fontSize: 12.0,
                                   fontWeight: FontWeight.w800,
-                                  color: kGreen,
+                                  color: kBrandAccent,
                                 ),
                               ),
                             ),
@@ -2788,7 +2939,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                         hintText: localized(arabic, 'Enter Your Full Name',
                             'أدخل اسمك بالكامل'),
                         prefixIcon:
-                            Icon(Icons.person_outline, color: kGreen),
+                            Icon(Icons.person_outline, color: kMuted),
                         filled: true,
                         fillColor: kPage,
                       ),
@@ -2805,7 +2956,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                             localized(arabic, 'Phone Number', 'رقم الهاتف'),
                         hintText: '+20 10 1234 5678',
                         prefixIcon:
-                            Icon(Icons.phone_outlined, color: kGreen),
+                            Icon(Icons.phone_outlined, color: kMuted),
                         filled: true,
                         fillColor: kPage,
                       ),
@@ -2878,9 +3029,9 @@ class _HagzyHomeState extends State<HagzyHome> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         decoration: BoxDecoration(
-                          color: kGreen.withValues(alpha: 0.10),
+                          color: kBrandAccent.withValues(alpha: 0.10),
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: kGreen.withValues(alpha: 0.25)),
+                          border: Border.all(color: kBrandAccent.withValues(alpha: 0.28)),
                         ),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2891,7 +3042,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                             ),
                             Text(
                               '${item.priceForHeadcount(headcount).toStringAsFixed(0)} ${localized(arabic, "EGP / person", "ج.م / فرد")}',
-                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: kGreen),
+                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: kBrandAccent),
                             ),
                           ],
                         ),
@@ -3007,7 +3158,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                                 selectedOffer.arabicDescription),
                             style: TextStyle(
                                 fontSize: 12.0,
-                                color: kGreen,
+                                color: kBrandAccent,
                                 fontWeight: FontWeight.w700),
                           );
                         }),
@@ -3018,7 +3169,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 14, vertical: 10),
                           decoration: BoxDecoration(
-                            color: kSurfaceTint,
+                            color: kPanelElevated,
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(color: kBorder),
                           ),
@@ -3027,21 +3178,21 @@ class _HagzyHomeState extends State<HagzyHome> {
                               Container(
                                 padding: const EdgeInsets.all(7),
                                 decoration: BoxDecoration(
-                                  color: kGreen.withValues(alpha: 0.12),
+                                  color: kBrandAccent.withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Icon(
-                                  Icons.account_balance_wallet_outlined,
+                                  Icons.verified_user_outlined,
                                   size: 18,
-                                  color: kGreen,
+                                  color: kBrandAccent,
                                 ),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   localized(arabic,
-                                      'Sign in to pay from your Hagzy wallet and track booking',
-                                      'سجل دخولك للدفع من محفظة حجزي وتتبع حجزك'),
+                                      'Sign in to save bookings & access instant QR passes',
+                                      'سجّل دخولك لحفظ حجوزاتك والوصول لتذاكر الدخول السريع'),
                                   style: TextStyle(
                                     fontSize: 12.0,
                                     fontWeight: FontWeight.w600,
@@ -3055,7 +3206,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                                   setState(() => _tab = 3);
                                 },
                                 style: TextButton.styleFrom(
-                                  foregroundColor: kGreen,
+                                  foregroundColor: kBrandAccent,
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 8, vertical: 4),
                                   minimumSize: Size.zero,
@@ -3068,67 +3219,6 @@ class _HagzyHomeState extends State<HagzyHome> {
                                     fontWeight: FontWeight.w800,
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      if (walletBalance > 0) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: useWallet
-                                ? kGreen.withValues(alpha: 0.12)
-                                : kPage,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                                color: useWallet ? kGreen : kBorder),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(7),
-                                decoration: BoxDecoration(
-                                  color: useWallet
-                                      ? kGreen
-                                      : kMuted.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(
-                                  Icons.account_balance_wallet_rounded,
-                                  size: 18,
-                                  color: useWallet ? Colors.white : kInk,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      localized(arabic, 'Pay from Hagzy Wallet',
-                                          'الدفع من محفظة حجزي'),
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 12.5),
-                                    ),
-                                    Text(
-                                      '${formatMoney(walletBalance)} EGP ${localized(arabic, 'available', 'رصيد متاح')}',
-                                      style: TextStyle(
-                                          fontSize: 12.0,
-                                          fontWeight: FontWeight.w600,
-                                          color: useWallet ? kGreen : kMuted),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Switch(
-                                value: useWallet,
-                                activeThumbColor: kGreen,
-                                onChanged: (val) =>
-                                    setDialogState(() => useWallet = val),
                               ),
                             ],
                           ),
@@ -3178,11 +3268,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                             split > 1 && (amount / split) > requiredDeposit
                                 ? amount / split
                                 : requiredDeposit;
-                        final currentWalletDeducted = useWallet
-                            ? (walletBalance < baseDeposit ? walletBalance : baseDeposit)
-                            : 0.0;
-                        final deposit = (baseDeposit - currentWalletDeducted)
-                            .clamp(0.0, double.infinity);
+                        final deposit = baseDeposit.clamp(0.0, double.infinity);
                         return Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
@@ -3224,57 +3310,37 @@ class _HagzyHomeState extends State<HagzyHome> {
                                 ),
                                 const SizedBox(height: 8),
                               ],
-                              if (currentWalletDeducted > 0) ...[
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      localized(
-                                          arabic,
-                                          'Wallet Deduction',
-                                          'خصم من المحفظة'),
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 12.5,
-                                          color: kBrandAccent),
-                                    ),
-                                    Text(
-                                      '-${formatMoney(currentWalletDeducted)} EGP',
-                                      style: hagzyMonoStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 12.0,
-                                          color: kBrandAccent,
-                                          arabic: arabic),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                              ],
                               Row(
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text(
-                                    localized(arabic, 'Total', 'الإجمالي'),
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white
-                                            .withValues(alpha: 0.72)),
-                                  ),
-                                  HagzyAnimatedValue(
-                                    valueKey: '${amount.toStringAsFixed(0)}_$split',
+                                  Expanded(
                                     child: Text(
-                                      localized(
-                                        arabic,
-                                        '${formatMoney(amount)} EGP${split > 1 ? ' (${formatMoney(parts)}/person)' : ''}',
-                                        '${formatMoney(amount)} جنيه${split > 1 ? ' (${formatMoney(parts)} للفرد)' : ''}',
+                                      localized(arabic, 'Total', 'الإجمالي'),
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.72)),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: HagzyAnimatedValue(
+                                      valueKey:
+                                          '${amount.toStringAsFixed(0)}_$split',
+                                      child: Text(
+                                        localized(
+                                          arabic,
+                                          '${formatMoney(amount)} EGP${split > 1 ? ' (${formatMoney(parts)}/person)' : ''}',
+                                          '${formatMoney(amount)} جنيه${split > 1 ? ' (${formatMoney(parts)} للفرد)' : ''}',
+                                        ),
+                                        textAlign: TextAlign.end,
+                                        style: hagzyMonoStyle(
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 15,
+                                            color: Colors.white,
+                                            arabic: arabic),
                                       ),
-                                      style: hagzyMonoStyle(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 15,
-                                          color: Colors.white,
-                                          arabic: arabic),
                                     ),
                                   ),
                                 ],
@@ -3287,13 +3353,16 @@ class _HagzyHomeState extends State<HagzyHome> {
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text(
-                                    localized(arabic, 'Deposit Due Now',
-                                        'العربون المستحق الآن'),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white),
+                                  Expanded(
+                                    child: Text(
+                                      localized(arabic, 'Deposit Due Now',
+                                          'العربون المستحق الآن'),
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white),
+                                    ),
                                   ),
+                                  const SizedBox(width: 10),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 11, vertical: 5),
@@ -3446,25 +3515,15 @@ class _HagzyHomeState extends State<HagzyHome> {
                         split > 1 && (total() / split) > requiredDeposit
                             ? total() / split
                             : requiredDeposit;
-                    final effectiveWalletDeducted = useWallet
-                        ? (walletBalance < baseDeposit
-                            ? walletBalance
-                            : baseDeposit)
-                        : 0.0;
-                    final remainingDue = (baseDeposit - effectiveWalletDeducted)
-                        .clamp(0.0, double.infinity);
-                    final isWalletPaid = useWallet &&
-                        effectiveWalletDeducted >= baseDeposit &&
-                        baseDeposit > 0;
+                    final remainingDue = baseDeposit.clamp(0.0, double.infinity);
 
-                    if (!walkIn && !isWalletPaid && baseDeposit <= 0) {
+                    if (!walkIn && baseDeposit <= 0) {
                       _message(
                         'This venue has no deposit configured, so reservations cannot be confirmed.',
                         error: true,
                       );
                       return;
                     }
-                    walletDeducted = effectiveWalletDeducted;
                     Navigator.pop(
                       context,
                       Booking(
@@ -3484,13 +3543,11 @@ class _HagzyHomeState extends State<HagzyHome> {
                         multiController: multi,
                         phone: phone.trim(),
                         email: walkIn ? '' : _savedCustomerEmail.trim(),
-                        dueNow: walkIn || isWalletPaid ? 0 : remainingDue,
-                        status: walkIn || isWalletPaid
-                            ? 'confirmed'
-                            : 'pending_payment',
-                        paymentStatus: isWalletPaid ? 'paid' : 'unpaid',
-                        paymentMethod: isWalletPaid ? 'wallet' : '',
-                        holdExpiresAt: walkIn || isWalletPaid
+                        dueNow: walkIn ? 0 : remainingDue,
+                        status: walkIn ? 'confirmed' : 'pending_payment',
+                        paymentStatus: 'unpaid',
+                        paymentMethod: '',
+                        holdExpiresAt: walkIn
                             ? null
                             : DateTime.now().add(const Duration(minutes: 15)),
                         promoCode: discount() > 0 ? selectedPromo : '',
@@ -3500,8 +3557,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                             : '',
                         reminderOffsetMinutes: reminderOffsetMinutes,
                         createdAt: DateTime.now(),
-                        confirmedAt:
-                            (walkIn || isWalletPaid) ? DateTime.now() : null,
+                        confirmedAt: walkIn ? DateTime.now() : null,
                       ),
                     );
                   },
@@ -3526,12 +3582,6 @@ class _HagzyHomeState extends State<HagzyHome> {
       ),
     );
     if (booking == null) return;
-    // With a backend, the wallet is charged by the server as part of
-    // POST /api/bookings (atomic, and it fails the booking if funds are short).
-    // The local balance is only touched when running without a backend.
-    if (walletDeducted > 0 && !_api.isConfigured) {
-      await HagzyWallet.deductFunds(walletDeducted);
-    }
     if (!walkIn) {
       _savedCustomerName = booking.customer;
       _savedCustomerPhone = booking.phone;
@@ -3578,8 +3628,8 @@ class _HagzyHomeState extends State<HagzyHome> {
         if (dueNow <= 0 || savedBooking.paymentStatus == 'paid') {
           _message(localized(
               arabic,
-              'Booking confirmed! Deposit paid from your Hagzy wallet.',
-              'تم تأكيد الحجز! تم دفع العربون بنجاح من محفظة حجزي'));
+              'Booking confirmed! Your reservation is ready.',
+              'تم تأكيد الحجز! موعدك جاهز الآن.'));
           if (mounted) setState(() => _tab = 2);
         } else {
           await _showPaymentMethods(savedBooking, dueNow);
@@ -3825,11 +3875,11 @@ class _HagzyHomeState extends State<HagzyHome> {
                 ),
                 const SizedBox(height: 12),
                 PaymentMethodTile(
-                  icon: Icons.account_balance_wallet_rounded,
+                  icon: Icons.bolt_rounded,
                   title: localized(
                     arabic,
-                    'Pay with Wallet or InstaPay',
-                    'الدفع بالمحفظة أو إنستاباي',
+                    'Pay via InstaPay or Mobile Wallet',
+                    'الدفع عبر إنستاباي أو فودافون كاش',
                   ),
                   subtitle: localized(
                     arabic,
@@ -3848,7 +3898,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                       boxShadow: HagzyTheme.brandGlowShadow,
                     ),
                     child: const Icon(
-                      Icons.account_balance_wallet_rounded,
+                      Icons.bolt_rounded,
                       color: Colors.white,
                       size: 20,
                     ),
@@ -5273,6 +5323,7 @@ class _HagzyHomeState extends State<HagzyHome> {
 
         if (_isSingularPartner &&
             _mode == 'customer' &&
+            _tab == 0 &&
             !_partnerSwitchedToCustomerApp &&
             _customerToken != null &&
             _customerToken!.isNotEmpty) {
@@ -5614,12 +5665,15 @@ class _HagzyHomeState extends State<HagzyHome> {
       if (userInitiated && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(localized(
-              _language == 'AR',
-              'Data updated from server',
-              'تم تحديث البيانات من السيرفر',
-            )),
-            backgroundColor: kInk,
+            content: Text(
+              localized(
+                _language == 'AR',
+                'Data updated from server',
+                'تم تحديث البيانات من السيرفر',
+              ),
+              style: const TextStyle(color: Colors.white),
+            ),
+            backgroundColor: kSnackBarBg,
             duration: const Duration(seconds: 2),
             behavior: SnackBarBehavior.floating,
           ),
@@ -5727,6 +5781,7 @@ class _HagzyHomeState extends State<HagzyHome> {
     if (_loadError != null) {
       final arabic = _language == 'AR';
       return Scaffold(
+        backgroundColor: kPage,
         body: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -5739,14 +5794,25 @@ class _HagzyHomeState extends State<HagzyHome> {
                   Text(
                     localized(arabic, 'Unable to open saved data',
                         'تعذر تحميل البيانات المحفوظة'),
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w800, fontSize: 17),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 17,
+                      color: kInk,
+                    ),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 8),
-                  Text(_loadError!, textAlign: TextAlign.center),
+                  Text(
+                    _loadError!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: kMuted, fontSize: 14),
+                  ),
                   const SizedBox(height: 16),
                   FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: kAccentSurface,
+                      foregroundColor: kAccentOnSurface,
+                    ),
                     onPressed: () {
                       setState(() => _loadError = null);
                       unawaited(_load());
@@ -6323,6 +6389,7 @@ class _HagzyHomeState extends State<HagzyHome> {
                                     initialVenueId: _targetVenueId,
                                     currentArea: _currentArea,
                                     embeddedInShell: true,
+                                    isActive: _tab == 1,
                                     initialCategory: _exploreCategory,
                                     initialOpenMap: _exploreOpenMap,
                                     focusSearchNonce: _exploreSearchNonce,
@@ -6814,8 +6881,208 @@ class _HagzyHomeState extends State<HagzyHome> {
     );
   }
 
+  void _resetPartnerFormFields() {
+    _partnerOwnerNameController.clear();
+    _partnerVenueNameController.clear();
+    _partnerCityController.text = 'Cairo';
+    _partnerAddressController.clear();
+    _partnerNotesController.clear();
+    _partnerVenueType = 'padel';
+    _loginError = null;
+  }
+
+  InputDecoration _partnerInputDecoration({
+    required bool ar,
+    required String label,
+    IconData? icon,
+    String? hint,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      labelStyle: hagzyTextStyle(
+        arabic: ar,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+        color: kMuted,
+      ),
+      hintStyle: hagzyTextStyle(
+        arabic: ar,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w500,
+        color: kMuted.withValues(alpha: 0.72),
+      ),
+      filled: true,
+      fillColor: kPanel,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      prefixIcon: icon != null ? Icon(icon, color: kMuted, size: 19) : null,
+      suffixIcon: suffixIcon,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: kBorder),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: kBorder),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: kBrandAccent, width: 1.6),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: kError),
+      ),
+    );
+  }
+
+  Widget _buildPartnerHeroBadge({
+    required IconData icon,
+    required Color tint,
+  }) {
+    return Container(
+      width: 52,
+      height: 52,
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: tint.withValues(alpha: 0.25)),
+      ),
+      child: Icon(icon, size: 26, color: tint),
+    );
+  }
+
+  Widget _buildPartnerCategorySelector(bool ar) {
+    final options = <(String, IconData, String)>[
+      ('padel', Icons.sports_tennis_rounded, localized(ar, 'Padel / Football', 'بادل / كرة قدم')),
+      ('salon', Icons.content_cut_rounded, localized(ar, 'Salon / Barber', 'صالون / حلاقة وتجميل')),
+      ('playstation', Icons.sports_esports_rounded, localized(ar, 'PlayStation / Lounge', 'بلايستيشن / ترفيه')),
+      ('workspace', Icons.workspaces_rounded, localized(ar, 'Workspace / Studio', 'مساحة عمل / استوديو')),
+      ('gym', Icons.fitness_center_rounded, localized(ar, 'Gym & Fitness Club', 'جيم ونادي لياقة')),
+      ('personal_trainer', Icons.directions_run_rounded, localized(ar, 'Personal Trainer (PT)', 'مدرب شخصي (PT)')),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 2, bottom: 8),
+          child: Text(
+            localized(ar, 'Venue Category', 'تصنيف المكان'),
+            style: hagzyTextStyle(
+              arabic: ar,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: kMuted,
+            ),
+          ),
+        ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const spacing = 8.0;
+            final twoCol = constraints.maxWidth >= 280;
+            final tileWidth = twoCol
+                ? (constraints.maxWidth - spacing) / 2
+                : constraints.maxWidth;
+            return Wrap(
+              spacing: spacing,
+              runSpacing: spacing,
+              children: options.map((opt) {
+                final value = opt.$1;
+                final icon = opt.$2;
+                final label = opt.$3;
+                final selected = _partnerVenueType == value;
+                return SizedBox(
+                  width: tileWidth,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(13),
+                      onTap: _working
+                          ? null
+                          : () => setState(() => _partnerVenueType = value),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 11),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? kBrandAccent.withValues(alpha: 0.10)
+                              : kPanel,
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: selected ? kBrandAccent : kBorder,
+                            width: selected ? 1.5 : 1.0,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              icon,
+                              size: 18,
+                              color: selected ? kBrandAccent : kMuted,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: hagzyTextStyle(
+                                  arabic: ar,
+                                  fontSize: 12.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  color: selected ? kInk : kMuted,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _buildAdminLogin() {
     final ar = _language == 'AR' || kAppLanguage.value == 'AR';
+    final isCompactWidth = MediaQuery.sizeOf(context).width < 480;
+    final primaryButtonStyle = FilledButton.styleFrom(
+      backgroundColor: kAccentSurface,
+      foregroundColor: kAccentOnSurface,
+      padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    );
+    final secondaryButtonStyle = OutlinedButton.styleFrom(
+      foregroundColor: kInk,
+      side: BorderSide(color: kBorderStrong),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    );
+    final tertiaryButtonStyle = TextButton.styleFrom(
+      foregroundColor: kInk,
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    );
+    final innerPanelDecoration = BoxDecoration(
+      color: kPanelElevated,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: kBorder),
+    );
+    final pendingVenueName = (_myPartnerRequest?['venueName'] ??
+            _myPartnerRequest?['venue_name'] ??
+            localized(ar, 'your venue', 'مكانك'))
+        .toString();
+
     return Directionality(
       textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
@@ -6831,8 +7098,9 @@ class _HagzyHomeState extends State<HagzyHome> {
                   overflow: TextOverflow.ellipsis,
                   style: hagzyTextStyle(
                     arabic: ar,
-                    fontSize: 16.5,
+                    fontSize: 16,
                     fontWeight: FontWeight.w800,
+                    color: kInk,
                   ),
                 ),
               ),
@@ -6848,12 +7116,12 @@ class _HagzyHomeState extends State<HagzyHome> {
               onPressed: () => _changeLanguage(_language == 'AR' ? 'EN' : 'AR'),
               style: IconButton.styleFrom(
                 backgroundColor: kPanel,
-                foregroundColor: kDarkMode.value ? kGold : kGreenDark,
+                foregroundColor: kInk,
                 side: BorderSide(color: kBorder),
               ),
               icon: Text(
                 _language == 'AR' ? 'EN' : 'عربي',
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
               ),
             ),
             const SizedBox(width: 6),
@@ -6864,7 +7132,7 @@ class _HagzyHomeState extends State<HagzyHome> {
               onPressed: _toggleDarkMode,
               style: IconButton.styleFrom(
                 backgroundColor: kPanel,
-                foregroundColor: kDarkMode.value ? kGold : kGreenDark,
+                foregroundColor: kInk,
                 side: BorderSide(color: kBorder),
               ),
               icon: HagzyThemeModeIcon(
@@ -6875,8 +7143,24 @@ class _HagzyHomeState extends State<HagzyHome> {
             const SizedBox(width: 6),
             TextButton.icon(
               onPressed: () => setState(() => _mode = 'customer'),
-              icon: const Icon(Icons.arrow_back_rounded, size: 18),
-              label: Text(localized(ar, 'Customer Mode', 'تطبيق العملاء')),
+              style: TextButton.styleFrom(
+                backgroundColor: kPanel,
+                foregroundColor: kInk,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isCompactWidth ? 10 : 12,
+                  vertical: 8,
+                ),
+                side: BorderSide(color: kBorder),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: const Icon(Icons.arrow_back_rounded, size: 17),
+              label: Text(
+                isCompactWidth
+                    ? localized(ar, 'App', 'العملاء')
+                    : localized(ar, 'Customer Mode', 'تطبيق العملاء'),
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
             ),
             const SizedBox(width: 8),
           ],
@@ -6886,301 +7170,668 @@ class _HagzyHomeState extends State<HagzyHome> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 480),
               child: ListView(
-                padding: const EdgeInsets.all(24),
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: kPanel,
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: kBorder),
-                    boxShadow: HagzyTheme.softShadow,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: HagzyLogoMark(size: 54, withGlow: true),
-                      ),
-                      const SizedBox(height: 20),
-                      Text(
-                        localized(ar, 'Welcome back', 'مرحباً بك مجدداً'),
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: ar ? 0 : -0.5,
-                          color: kInk,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _api.isConfigured
-                            ? (_customerSignedIn && !_isAuthorizedAdmin
-                                ? localized(ar, 'Partner Verification', 'توثيق حساب شريك')
-                                : localized(
-                                    ar,
-                                    'Sign in with your email, phone number, or Google account to access your venue dashboard or request partner verification.',
-                                    'سجّل الدخول عبر بريدك، هاتفك، أو حساب جوجل لإدارة مكانك أو تقديم طلب توثيق شريك جديد.',
-                                  ))
-                            : localized(
-                                ar,
-                                'Connect your Hagzy API to sign in and sync venue data across devices.',
-                                'اتصل بسيرفر حجزي لتسجيل الدخول ومزامنة بيانات الملاعب والأماكن.',
-                              ),
-                        style: TextStyle(color: kMuted, height: 1.4),
-                      ),
-                      const SizedBox(height: 22),
-                      if (_api.isConfigured) ...[
-                        if (_customerSignedIn &&
-                            _customerToken != null &&
-                            !_isAuthorizedAdmin &&
-                            !_adminShowPasswordAuth &&
-                            !_adminShowPhoneAuth) ...[
-                          if (_savedPartnerStatus == 'pending' &&
-                              !_partnerShowRequestForm) ...[
+                padding: EdgeInsets.symmetric(
+                  horizontal: isCompactWidth ? 16 : 24,
+                  vertical: 20,
+                ),
+                children: [
+                  Container(
+                    padding: EdgeInsets.all(isCompactWidth ? 20 : 24),
+                    decoration: BoxDecoration(
+                      color: kPanel,
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(color: kBorder),
+                      boxShadow: HagzyTheme.softShadow,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const HagzyLogoMark(size: 46, withGlow: true),
+                            const Spacer(),
                             Container(
-                              padding: const EdgeInsets.all(16),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 11, vertical: 6),
                               decoration: BoxDecoration(
-                                color: kSurfaceTint,
-                                borderRadius: BorderRadius.circular(18),
+                                color: kSurfaceSubtle,
+                                borderRadius: BorderRadius.circular(999),
                                 border: Border.all(color: kBorder),
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.hourglass_top_rounded,
-                                      size: 36, color: kGreen),
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    localized(ar, 'Verification Pending', 'في انتظار التحقق والاعتماد'),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w800,
-                                      color: kInk,
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      color: kBrandAccent,
+                                      shape: BoxShape.circle,
                                     ),
                                   ),
-                                  const SizedBox(height: 6),
+                                  const SizedBox(width: 7),
                                   Text(
                                     localized(
-                                      ar,
-                                      'Your request for "${(_myPartnerRequest?['venueName'] ?? 'your venue').toString()}" is awaiting platform owner verification.',
-                                      'طلبك لـ "${(_myPartnerRequest?['venueName'] ?? 'مكانك').toString()}" قيد المراجعة والاعتماد من إدارة المنصة.',
+                                        ar, 'HAGZY PARTNERS', 'شركاء حجزي'),
+                                    style: hagzyMonoStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: ar ? 0 : 0.7,
+                                      color: kInk,
+                                      arabic: ar,
                                     ),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(color: kMuted, fontSize: 13.5),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: kGreen,
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(vertical: 13),
-                                    ),
-                                    onPressed: _working ? null : _refreshPartnerApprovalStatus,
-                                    icon: const Icon(Icons.refresh_rounded, size: 18),
-                                    label: Text(localized(ar, 'Check Approval Status', 'تحديث حالة الموافقة')),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  TextButton(
-                                    onPressed: _working
-                                        ? null
-                                        : () => setState(() {
-                                              _partnerConfirmedInterest = true;
-                                              _partnerShowRequestForm = true;
-                                            }),
-                                    child: Text(localized(ar, 'Edit Request Details', 'تعديل بيانات الطلب')),
-                                  ),
-                                  TextButton(
-                                    onPressed: _working
-                                        ? null
-                                        : () async {
-                                            await _handleCustomerSignOut();
-                                            if (mounted) {
-                                              setState(() => _mode = 'adminLogin');
-                                            }
-                                          },
-                                    child: Text(localized(ar, 'Switch Account', 'تبديل الحساب')),
                                   ),
                                 ],
                               ),
                             ),
-                          ] else if (!_partnerConfirmedInterest &&
-                              _savedPartnerStatus != 'rejected') ...[
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        Text(
+                          localized(ar, 'Welcome back', 'مرحباً بك مجدداً'),
+                          style: hagzyDisplayStyle(
+                            arabic: ar,
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            color: kInk,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _api.isConfigured
+                              ? (_customerSignedIn && !_isAuthorizedAdmin
+                                  ? localized(ar, 'Partner Verification', 'توثيق حساب شريك')
+                                  : localized(
+                                      ar,
+                                      'Sign in with your email, phone number, or Google account to access your venue dashboard or request partner verification.',
+                                      'سجّل الدخول عبر بريدك، هاتفك، أو حساب جوجل لإدارة مكانك أو تقديم طلب توثيق شريك جديد.',
+                                    ))
+                              : localized(
+                                  ar,
+                                  'Connect your Hagzy API to sign in and sync venue data across devices.',
+                                  'اتصل بسيرفر حجزي لتسجيل الدخول ومزامنة بيانات الملاعب والأماكن.',
+                                ),
+                          style: hagzyTextStyle(
+                            arabic: ar,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: kMuted,
+                            height: 1.45,
+                          ),
+                        ),
+                        const SizedBox(height: 22),
+                        if (_api.isConfigured) ...[
+                          if (_customerSignedIn &&
+                              _customerToken != null &&
+                              !_isAuthorizedAdmin &&
+                              !_adminShowPasswordAuth &&
+                              !_adminShowPhoneAuth) ...[
+                            if (_savedPartnerStatus == 'pending' &&
+                                !_partnerShowRequestForm) ...[
+                              Container(
+                                padding: const EdgeInsets.all(20),
+                                decoration: innerPanelDecoration,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Center(
+                                      child: _buildPartnerHeroBadge(
+                                        icon: Icons.hourglass_top_rounded,
+                                        tint: kWarning,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Text(
+                                      localized(ar, 'Verification Pending', 'في انتظار التحقق والاعتماد'),
+                                      textAlign: TextAlign.center,
+                                      style: hagzyDisplayStyle(
+                                        arabic: ar,
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w800,
+                                        color: kInk,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      localized(
+                                        ar,
+                                        'Your request for "$pendingVenueName" is awaiting platform owner verification.',
+                                        'طلبك لـ "$pendingVenueName" قيد المراجعة والاعتماد من إدارة المنصة.',
+                                      ),
+                                      textAlign: TextAlign.center,
+                                      style: hagzyTextStyle(
+                                        arabic: ar,
+                                        color: kMuted,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.45,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 18),
+                                    FilledButton.icon(
+                                      style: primaryButtonStyle,
+                                      onPressed: _working ? null : _refreshPartnerApprovalStatus,
+                                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                                      label: Text(
+                                        localized(ar, 'Check Approval Status', 'تحديث حالة الموافقة'),
+                                        style: const TextStyle(fontWeight: FontWeight.w800),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    OutlinedButton.icon(
+                                      style: secondaryButtonStyle,
+                                      onPressed: _working
+                                          ? null
+                                          : () {
+                                              _populatePartnerFormFromRequest(
+                                                  _myPartnerRequest);
+                                              setState(() {
+                                                _partnerConfirmedInterest = true;
+                                                _partnerShowRequestForm = true;
+                                                _loginError = null;
+                                              });
+                                            },
+                                      icon: const Icon(Icons.edit_outlined, size: 17),
+                                      label: Text(
+                                        localized(ar, 'Edit Request Details', 'تعديل بيانات الطلب'),
+                                        style: const TextStyle(fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Divider(color: kBorder, height: 1),
+                                    const SizedBox(height: 6),
+                                    TextButton.icon(
+                                      style: tertiaryButtonStyle,
+                                      onPressed: _working
+                                          ? null
+                                          : () => setState(() {
+                                                _adminShowPasswordAuth = true;
+                                                _loginError = null;
+                                              }),
+                                      icon: Icon(Icons.lock_outline_rounded,
+                                          size: 16, color: kInk),
+                                      label: Text(
+                                        localized(
+                                            ar,
+                                            'Already an Owner? Sign in with Owner Password',
+                                            'لديك حساب بالفعل؟ الدخول بكلمة المرور'),
+                                        style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: kMuted,
+                                      ),
+                                      onPressed: _working
+                                          ? null
+                                          : () async {
+                                              await _handleCustomerSignOut();
+                                              if (mounted) {
+                                                setState(() {
+                                                  _resetPartnerFormFields();
+                                                  _mode = 'adminLogin';
+                                                });
+                                              }
+                                            },
+                                      child: Text(
+                                        localized(ar, 'Switch Account', 'تبديل الحساب'),
+                                        style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ] else if (!_partnerConfirmedInterest &&
+                                _savedPartnerStatus != 'rejected') ...[
+                              Container(
+                                padding: const EdgeInsets.all(20),
+                                decoration: innerPanelDecoration,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Center(
+                                      child: _buildPartnerHeroBadge(
+                                        icon: Icons.storefront_rounded,
+                                        tint: kBrandAccent,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Text(
+                                      localized(ar, 'Become a Hagzy Venue Owner?', 'هل تود الانضمام كشريك صاحب مكان؟'),
+                                      textAlign: TextAlign.center,
+                                      style: hagzyDisplayStyle(
+                                        arabic: ar,
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w800,
+                                        color: kInk,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      localized(
+                                        ar,
+                                        'Do you own a padel court, gym or personal training studio, salon, PlayStation lounge, or workspace and want to list and manage bookings on Hagzy?',
+                                        'هل تمتلك ملعب بادل أو كورة، جيم أو تدريب شخصي، صالون حلاقة، صالة بلايستيشن أو مساحة عمل وتريد إدارتها وتلقي الحجوزات على حجزي؟',
+                                      ),
+                                      textAlign: TextAlign.center,
+                                      style: hagzyTextStyle(
+                                        arabic: ar,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: kMuted,
+                                        height: 1.45,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 18),
+                                    FilledButton.icon(
+                                      style: primaryButtonStyle,
+                                      onPressed: () {
+                                        if (_partnerOwnerNameController.text
+                                                .trim()
+                                                .isEmpty &&
+                                            _savedCustomerName.trim().isNotEmpty) {
+                                          _partnerOwnerNameController.text =
+                                              _savedCustomerName.trim();
+                                        }
+                                        setState(() {
+                                          _partnerConfirmedInterest = true;
+                                          _loginError = null;
+                                        });
+                                      },
+                                      icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+                                      label: Text(
+                                        localized(ar, 'Yes, I want to be a Venue Owner', 'نعم، أريد التسجيل كصاحب مكان'),
+                                        style: const TextStyle(fontWeight: FontWeight.w800),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    OutlinedButton(
+                                      style: secondaryButtonStyle,
+                                      onPressed: () => setState(() {
+                                        _mode = 'customer';
+                                        _tab = 0;
+                                      }),
+                                      child: Text(
+                                        localized(ar, 'No, return to Customer App', 'لا، العودة لتطبيق العملاء'),
+                                        style: const TextStyle(fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Divider(color: kBorder, height: 1),
+                                    const SizedBox(height: 6),
+                                    TextButton.icon(
+                                      style: tertiaryButtonStyle,
+                                      onPressed: () => setState(() {
+                                        _adminShowPasswordAuth = true;
+                                        _loginError = null;
+                                      }),
+                                      icon: Icon(Icons.lock_outline_rounded,
+                                          size: 16, color: kInk),
+                                      label: Text(
+                                        localized(ar, 'Already an Owner? Sign in with Owner Password', 'لديك حساب بالفعل؟ الدخول بكلمة المرور'),
+                                        style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ] else ...[
+                              Container(
+                                padding: const EdgeInsets.all(18),
+                                decoration: innerPanelDecoration,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        _buildPartnerHeroBadge(
+                                          icon: _savedPartnerStatus == 'rejected'
+                                              ? Icons.edit_note_rounded
+                                              : Icons.add_business_rounded,
+                                          tint: _savedPartnerStatus == 'rejected'
+                                              ? kError
+                                              : kBrandAccent,
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                _savedPartnerStatus == 'rejected'
+                                                    ? localized(ar, 'Request Rejected — Update & Resubmit', 'تم رفض الطلب — عدل البيانات وأعد الإرسال')
+                                                    : localized(ar, 'Request Your Venue Dashboard', 'طلب لوحة تحكم لمكانك'),
+                                                style: hagzyTextStyle(
+                                                  arabic: ar,
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: kInk,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                localized(
+                                                  ar,
+                                                  'Signed in as ${_savedCustomerEmail.isNotEmpty ? _savedCustomerEmail : _savedCustomerPhone}',
+                                                  'مسجل الدخول كـ ${_savedCustomerEmail.isNotEmpty ? _savedCustomerEmail : _savedCustomerPhone}',
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: hagzyTextStyle(
+                                                  arabic: ar,
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: kMuted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (_savedPartnerStatus != 'rejected')
+                                          IconButton(
+                                            tooltip: localized(ar, 'Back', 'رجوع'),
+                                            onPressed: _working
+                                                ? null
+                                                : () => setState(() {
+                                                      _partnerConfirmedInterest =
+                                                          false;
+                                                      _partnerShowRequestForm =
+                                                          false;
+                                                      _loginError = null;
+                                                    }),
+                                            icon: Icon(
+                                              Icons.arrow_back_rounded,
+                                              size: 20,
+                                              color: kMuted,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 16),
+                                    TextField(
+                                      controller: _partnerOwnerNameController,
+                                      textInputAction: TextInputAction.next,
+                                      decoration: _partnerInputDecoration(
+                                        ar: ar,
+                                        label: localized(ar, 'Owner Full Name', 'اسم صاحب المكان بالكامل'),
+                                        icon: Icons.person_outline_rounded,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    TextField(
+                                      controller: _partnerVenueNameController,
+                                      textInputAction: TextInputAction.next,
+                                      decoration: _partnerInputDecoration(
+                                        ar: ar,
+                                        label: localized(ar, 'Venue Name *', 'اسم المكان / الملعب *'),
+                                        icon: Icons.store_mall_directory_outlined,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    _buildPartnerCategorySelector(ar),
+                                    const SizedBox(height: 14),
+                                    TextField(
+                                      controller: _partnerCityController,
+                                      textInputAction: TextInputAction.next,
+                                      decoration: _partnerInputDecoration(
+                                        ar: ar,
+                                        label: localized(ar, 'City', 'المدينة / المحافظة'),
+                                        icon: Icons.location_city_rounded,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    TextField(
+                                      controller: _partnerAddressController,
+                                      textInputAction: TextInputAction.next,
+                                      decoration: _partnerInputDecoration(
+                                        ar: ar,
+                                        label: localized(ar, 'Address', 'العنوان بالتفصيل'),
+                                        icon: Icons.place_outlined,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    TextField(
+                                      controller: _partnerNotesController,
+                                      maxLines: 2,
+                                      decoration: _partnerInputDecoration(
+                                        ar: ar,
+                                        label: localized(ar, 'Notes (optional)', 'ملاحظات إضافية (اختياري)'),
+                                        icon: Icons.notes_rounded,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    FilledButton(
+                                      style: primaryButtonStyle,
+                                      onPressed: _working ? null : _submitPartnerRequest,
+                                      child: _working
+                                          ? SizedBox(
+                                              height: 20,
+                                              width: 20,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: kAccentOnSurface,
+                                              ),
+                                            )
+                                          : Text(
+                                              localized(ar, 'Submit Request for Verification', 'إرسال الطلب للاعتماد'),
+                                              style: const TextStyle(fontWeight: FontWeight.w800),
+                                            ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      children: [
+                                        TextButton.icon(
+                                          style: TextButton.styleFrom(
+                                              foregroundColor: kInk),
+                                          onPressed: _working
+                                              ? null
+                                              : () => setState(() {
+                                                    _partnerConfirmedInterest =
+                                                        false;
+                                                    _partnerShowRequestForm =
+                                                        false;
+                                                    _loginError = null;
+                                                  }),
+                                          icon: const Icon(
+                                              Icons.arrow_back_rounded,
+                                              size: 16),
+                                          label: Text(
+                                            localized(ar, 'Back', 'رجوع'),
+                                            style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600),
+                                          ),
+                                        ),
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                              foregroundColor: kInk),
+                                          onPressed: _working ? null : _refreshPartnerApprovalStatus,
+                                          child: Text(
+                                            localized(ar, 'Check Status', 'متابعة الحالة'),
+                                            style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700),
+                                          ),
+                                        ),
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                              foregroundColor: kMuted),
+                                          onPressed: _working
+                                              ? null
+                                              : () async {
+                                                  await _handleCustomerSignOut();
+                                                  if (mounted) {
+                                                    setState(() {
+                                                      _resetPartnerFormFields();
+                                                      _mode = 'adminLogin';
+                                                    });
+                                                  }
+                                                },
+                                          child: Text(
+                                            localized(ar, 'Switch Account', 'تبديل الحساب'),
+                                            style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ] else if (!_adminShowPhoneAuth && !_adminShowPasswordAuth) ...[
+                            if (kIsWeb)
+                              SocialAuthService.buildWebGoogleSignInButton(
+                                    arabic: ar,
+                                    darkMode: kDarkMode.value,
+                                    onResult: _completeAdminGoogleSignInResult,
+                                  ) ??
+                                  FilledButton.icon(
+                                    style: primaryButtonStyle,
+                                    onPressed: _working ? null : _loginAdminWithGoogle,
+                                    icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
+                                    label: Text(
+                                      localized(ar, 'Continue with Google', 'متابعة بحساب Google'),
+                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                    ),
+                                  )
+                            else
+                              FilledButton.icon(
+                                style: primaryButtonStyle,
+                                onPressed: _working ? null : _loginAdminWithGoogle,
+                                icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
+                                label: Text(
+                                  localized(ar, 'Continue with Google', 'متابعة بحساب Google'),
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                ),
+                              ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              style: secondaryButtonStyle,
+                              onPressed: _working
+                                  ? null
+                                  : () => setState(() {
+                                        _adminShowPhoneAuth = true;
+                                        _adminShowPasswordAuth = false;
+                                        _adminPhoneCodeSent = false;
+                                        _loginError = null;
+                                      }),
+                              icon: Icon(Icons.phone_iphone_rounded,
+                                  size: 19, color: kInk),
+                              label: Text(
+                                localized(ar, 'Continue with Email or Phone OTP', 'تسجيل الدخول بالهاتف أو البريد'),
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextButton.icon(
+                              style: tertiaryButtonStyle,
+                              onPressed: _working
+                                  ? null
+                                  : () => setState(() {
+                                        _adminShowPasswordAuth = true;
+                                        _adminShowPhoneAuth = false;
+                                        _loginError = null;
+                                      }),
+                              icon: Icon(Icons.lock_outline_rounded,
+                                  size: 17, color: kMuted),
+                              label: Text(
+                                localized(ar, 'Sign in with Owner Password', 'الدخول بكلمة المرور للمدير'),
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: kMuted,
+                                ),
+                              ),
+                            ),
+                          ] else if (_adminShowPasswordAuth) ...[
                             Container(
                               padding: const EdgeInsets.all(18),
-                              decoration: BoxDecoration(
-                                color: kSurfaceTint,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: kBorder),
-                              ),
+                              decoration: innerPanelDecoration,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Icon(Icons.storefront_rounded,
-                                      size: 40, color: kGreen),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    localized(ar, 'Become a Hagzy Venue Owner?', 'هل تود الانضمام كشريك صاحب مكان؟'),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w800,
-                                      color: kInk,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    localized(
-                                      ar,
-                                      'Do you own a padel court, salon, PlayStation lounge, or workspace and want to list and manage bookings on Hagzy?',
-                                      'هل تمتلك ملعب بادل أو كورة، صالون حلاقة، صالة بلايستيشن أو مساحة عمل وتريد إدارتها وتلقي الحجوزات على حجزي؟',
-                                    ),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      color: kMuted,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 18),
-                                  FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: kGreen,
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(vertical: 14),
-                                    ),
-                                    onPressed: () => setState(
-                                        () => _partnerConfirmedInterest = true),
-                                    icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
-                                    label: Text(
-                                      localized(ar, 'Yes, I want to be a Venue Owner', 'نعم، أريد التسجيل كصاحب مكان'),
-                                      style: const TextStyle(fontWeight: FontWeight.w800),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  OutlinedButton(
-                                    onPressed: () => setState(() {
-                                      _mode = 'customer';
-                                      _tab = 0;
-                                    }),
-                                    child: Text(localized(ar, 'No, return to Customer App', 'لا، العودة لتطبيق العملاء')),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  const Divider(),
-                                  const SizedBox(height: 6),
-                                  TextButton.icon(
-                                    onPressed: () => setState(() {
-                                      _adminShowPasswordAuth = true;
-                                      _loginError = null;
-                                    }),
-                                    icon: Icon(Icons.lock_outline_rounded, size: 16, color: kGreen),
-                                    label: Text(
-                                      localized(ar, 'Already an Owner? Sign in with Owner Password', 'لديك حساب بالفعل؟ الدخول بكلمة المرور'),
-                                      style: const TextStyle(fontWeight: FontWeight.w700),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ] else ...[
-                            Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: kSurfaceTint,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: kBorder),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Text(
-                                    _savedPartnerStatus == 'rejected'
-                                        ? localized(ar, 'Request Rejected — Update & Resubmit', 'تم رفض الطلب — عدل البيانات وأعد الإرسال')
-                                        : localized(ar, 'Request Your Venue Dashboard', 'طلب لوحة تحكم لمكانك'),
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w800,
-                                      color: kInk,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    localized(
-                                      ar,
-                                      'Signed in as ${_savedCustomerEmail.isNotEmpty ? _savedCustomerEmail : _savedCustomerPhone}',
-                                      'مسجل الدخول كـ ${_savedCustomerEmail.isNotEmpty ? _savedCustomerEmail : _savedCustomerPhone}',
-                                    ),
-                                    style: TextStyle(fontSize: 12.5, color: kMuted),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  TextField(
-                                    controller: _partnerOwnerNameController,
-                                    decoration: InputDecoration(
-                                      labelText: localized(ar, 'Owner Full Name', 'اسم صاحب المكان بالكامل'),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  TextField(
-                                    controller: _partnerVenueNameController,
-                                    decoration: InputDecoration(
-                                      labelText: localized(ar, 'Venue Name *', 'اسم المكان / الملعب *'),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  DropdownButtonFormField<String>(
-                                    initialValue: _partnerVenueType,
-                                    isExpanded: true,
-                                    decoration: InputDecoration(
-                                      labelText: localized(ar, 'Venue Category', 'تصنيف المكان'),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                    items: [
-                                      DropdownMenuItem(value: 'padel', child: Text(localized(ar, 'Padel / Football', 'بادل / كرة قدم'))),
-                                      DropdownMenuItem(value: 'salon', child: Text(localized(ar, 'Salon / Barber', 'صالون / حلاقة وتجميل'))),
-                                      DropdownMenuItem(value: 'playstation', child: Text(localized(ar, 'PlayStation / Lounge', 'بلايستيشن / ألعاب ترفيهية'))),
-                                      DropdownMenuItem(value: 'workspace', child: Text(localized(ar, 'Workspace / Studio', 'مساحة عمل / استوديو'))),
+                                  Row(
+                                    children: [
+                                      _buildPartnerHeroBadge(
+                                        icon: Icons.admin_panel_settings_rounded,
+                                        tint: kBrandAccent,
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Text(
+                                          localized(ar, 'Owner Password Sign In', 'تسجيل دخول صاحب المكان بكلمة المرور'),
+                                          style: hagzyTextStyle(
+                                            arabic: ar,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 15.5,
+                                            color: kInk,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        icon: Icon(Icons.close_rounded,
+                                            size: 20, color: kMuted),
+                                        onPressed: _working
+                                            ? null
+                                            : () => setState(() {
+                                                  _adminShowPasswordAuth = false;
+                                                  _loginError = null;
+                                                }),
+                                      ),
                                     ],
-                                    onChanged: (val) {
-                                      if (val != null) setState(() => _partnerVenueType = val);
+                                  ),
+                                  const SizedBox(height: 16),
+                                  TextField(
+                                    controller: _emailController,
+                                    keyboardType: TextInputType.emailAddress,
+                                    textInputAction: TextInputAction.next,
+                                    decoration: _partnerInputDecoration(
+                                      ar: ar,
+                                      label: localized(ar, 'Owner Email', 'البريد الإلكتروني للمدير'),
+                                      icon: Icons.email_outlined,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  TextField(
+                                    controller: _passwordController,
+                                    obscureText: !_showAdminPassword,
+                                    textInputAction: TextInputAction.done,
+                                    decoration: _partnerInputDecoration(
+                                      ar: ar,
+                                      label: localized(ar, 'Password', 'كلمة المرور'),
+                                      icon: Icons.lock_outline_rounded,
+                                      suffixIcon: IconButton(
+                                        icon: Icon(
+                                          _showAdminPassword
+                                              ? Icons.visibility_off_outlined
+                                              : Icons.visibility_outlined,
+                                          size: 20,
+                                          color: kMuted,
+                                        ),
+                                        onPressed: () => setState(
+                                            () => _showAdminPassword = !_showAdminPassword),
+                                      ),
+                                    ),
+                                    onSubmitted: (_) {
+                                      if (!_working) _loginAdminWithPassword();
                                     },
                                   ),
-                                  const SizedBox(height: 10),
-                                  TextField(
-                                    controller: _partnerCityController,
-                                    decoration: InputDecoration(
-                                      labelText: localized(ar, 'City', 'المدينة / المحافظة'),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  TextField(
-                                    controller: _partnerAddressController,
-                                    decoration: InputDecoration(
-                                      labelText: localized(ar, 'Address', 'العنوان بالتفصيل'),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  TextField(
-                                    controller: _partnerNotesController,
-                                    maxLines: 2,
-                                    decoration: InputDecoration(
-                                      labelText: localized(ar, 'Notes (optional)', 'ملاحظات إضافية (اختياري)'),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 16),
                                   FilledButton(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: kAccentSurface,
-                                      foregroundColor: kAccentOnSurface,
-                                      padding: const EdgeInsets.symmetric(vertical: 14),
-                                    ),
-                                    onPressed: _working ? null : _submitPartnerRequest,
+                                    style: primaryButtonStyle,
+                                    onPressed: _working ? null : _loginAdminWithPassword,
                                     child: _working
                                         ? SizedBox(
                                             height: 20,
@@ -7191,416 +7842,267 @@ class _HagzyHomeState extends State<HagzyHome> {
                                             ),
                                           )
                                         : Text(
-                                            localized(ar, 'Submit Request for Verification', 'إرسال الطلب للاعتماد'),
-                                            style: const TextStyle(fontWeight: FontWeight.w800),
+                                            localized(ar, 'Sign In to Owner Portal', 'تسجيل الدخول للوحة الإدارة'),
+                                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
                                           ),
                                   ),
                                   const SizedBox(height: 6),
-                                  Wrap(
-                                    alignment: WrapAlignment.spaceBetween,
-                                    spacing: 8,
-                                    runSpacing: 4,
-                                    children: [
-                                      TextButton(
-                                        onPressed: _working ? null : _refreshPartnerApprovalStatus,
-                                        child: Text(localized(ar, 'Check Status', 'متابعة الحالة')),
-                                      ),
-                                      TextButton(
-                                        onPressed: _working
-                                            ? null
-                                            : () async {
-                                                await _handleCustomerSignOut();
-                                                if (mounted) {
-                                                  setState(() => _mode = 'adminLogin');
-                                                }
-                                              },
-                                        child: Text(localized(ar, 'Switch Account', 'تبديل الحساب')),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ] else if (!_adminShowPhoneAuth && !_adminShowPasswordAuth) ...[
-                          if (kIsWeb)
-                            SocialAuthService.buildWebGoogleSignInButton(
-                                  arabic: ar,
-                                  darkMode: kDarkMode.value,
-                                  onResult: _completeAdminGoogleSignInResult,
-                                ) ??
-                                FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: kAccentSurface,
-                                    foregroundColor: kAccentOnSurface,
-                                    padding: const EdgeInsets.symmetric(vertical: 14),
-                                    shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(
-                                            HagzyTokens.radiusMedium)),
-                                  ),
-                                  onPressed: _working ? null : _loginAdminWithGoogle,
-                                  icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
-                                  label: Text(
-                                    localized(ar, 'Continue with Google', 'متابعة بحساب Google'),
-                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                                  ),
-                                )
-                          else
-                            FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: kAccentSurface,
-                                foregroundColor: kAccentOnSurface,
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(
-                                        HagzyTokens.radiusMedium)),
-                              ),
-                              onPressed: _working ? null : _loginAdminWithGoogle,
-                              icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
-                              label: Text(
-                                localized(ar, 'Continue with Google', 'متابعة بحساب Google'),
-                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                              ),
-                            ),
-                          const SizedBox(height: 12),
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: kInk,
-                              side: BorderSide(color: kBorderStrong),
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(
-                                      HagzyTokens.radiusMedium)),
-                            ),
-                            onPressed: _working
-                                ? null
-                                : () => setState(() {
-                                      _adminShowPhoneAuth = true;
-                                      _adminShowPasswordAuth = false;
-                                      _adminPhoneCodeSent = false;
-                                      _loginError = null;
-                                    }),
-                            icon: Icon(Icons.phone_iphone_rounded,
-                                size: 20,
-                                color: kDarkMode.value ? kBrandAccent : kObsidian),
-                            label: Text(
-                              localized(ar, 'Continue with Email or Phone OTP', 'تسجيل الدخول بالهاتف أو البريد'),
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          TextButton.icon(
-                            onPressed: _working
-                                ? null
-                                : () => setState(() {
-                                      _adminShowPasswordAuth = true;
-                                      _adminShowPhoneAuth = false;
-                                      _loginError = null;
-                                    }),
-                            icon: const Icon(Icons.lock_outline_rounded, size: 18),
-                            label: Text(
-                              localized(ar, 'Sign in with Owner Password', 'الدخول بكلمة المرور للمدير'),
-                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        ] else if (_adminShowPasswordAuth) ...[
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: kSurfaceTint,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: kBorder),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(Icons.admin_panel_settings_rounded, color: kGreen, size: 20),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        localized(ar, 'Owner Password Sign In', 'تسجيل دخول صاحب المكان بكلمة المرور'),
-                                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.close_rounded, size: 20),
+                                  Center(
+                                    child: TextButton(
+                                      style: TextButton.styleFrom(
+                                          foregroundColor: kMuted),
                                       onPressed: _working
                                           ? null
                                           : () => setState(() {
                                                 _adminShowPasswordAuth = false;
                                                 _loginError = null;
                                               }),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                TextField(
-                                  controller: _emailController,
-                                  keyboardType: TextInputType.emailAddress,
-                                  decoration: InputDecoration(
-                                    labelText: localized(ar, 'Owner Email', 'البريد الإلكتروني للمدير'),
-                                    prefixIcon: Icon(Icons.email_outlined, color: kGreen, size: 20),
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                TextField(
-                                  controller: _passwordController,
-                                  obscureText: !_showAdminPassword,
-                                  decoration: InputDecoration(
-                                    labelText: localized(ar, 'Password', 'كلمة المرور'),
-                                    prefixIcon: Icon(Icons.lock_outline_rounded, color: kGreen, size: 20),
-                                    suffixIcon: IconButton(
-                                      icon: Icon(
-                                        _showAdminPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                                        size: 20,
-                                      ),
-                                      onPressed: () => setState(() => _showAdminPassword = !_showAdminPassword),
-                                    ),
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                  ),
-                                  onSubmitted: (_) {
-                                    if (!_working) _loginAdminWithPassword();
-                                  },
-                                ),
-                                const SizedBox(height: 14),
-                                FilledButton(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: kGreen,
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(vertical: 14),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  ),
-                                  onPressed: _working ? null : _loginAdminWithPassword,
-                                  child: _working
-                                      ? const SizedBox(
-                                          height: 20,
-                                          width: 20,
-                                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                        )
-                                      : Text(localized(ar, 'Sign In to Owner Portal', 'تسجيل الدخول للوحة الإدارة'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
-                                ),
-                                const SizedBox(height: 6),
-                                Center(
-                                  child: TextButton(
-                                    onPressed: _working
-                                        ? null
-                                        : () => setState(() {
-                                              _adminShowPasswordAuth = false;
-                                              _loginError = null;
-                                            }),
-                                    child: Text(localized(ar, '← Other Sign-In Methods', '← طرق دخول أخرى'), style: const TextStyle(fontSize: 12.5)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ] else ...[
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: kSurfaceTint,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: kBorder),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(Icons.verified_user_rounded, color: kGreen, size: 20),
-                                    const SizedBox(width: 8),
-                                    Expanded(
                                       child: Text(
-                                        _adminPhoneCodeSent
-                                            ? localized(ar, 'Enter Verification Code', 'أدخل رمز التحقق')
-                                            : localized(ar, 'Email or Phone Login', 'الدخول بالهاتف أو البريد'),
-                                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk),
+                                        localized(ar, '← Other Sign-In Methods', '← طرق دخول أخرى'),
+                                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                                       ),
                                     ),
-                                    IconButton(
-                                      icon: const Icon(Icons.close_rounded, size: 20),
-                                      onPressed: _working
-                                          ? null
-                                          : () => setState(() {
-                                                _adminShowPhoneAuth = false;
-                                                _adminPhoneCodeSent = false;
-                                                _loginError = null;
-                                              }),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                if (!_adminPhoneCodeSent) ...[
-                                  TextField(
-                                    controller: _adminPhoneController,
-                                    keyboardType: TextInputType.emailAddress,
-                                    decoration: InputDecoration(
-                                      labelText: localized(ar, 'Email or Phone Number', 'البريد الإلكتروني أو رقم الهاتف'),
-                                      hintText: localized(ar, 'owner@venue.com or 010XXXXXXXX', '010XXXXXXXX أو owner@venue.com'),
-                                      prefixIcon: Icon(Icons.alternate_email_rounded, color: kGreen, size: 20),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
                                   ),
-                                  const SizedBox(height: 14),
-                                  FilledButton(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: kGreen,
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(vertical: 14),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                    onPressed: _working ? null : _sendAdminPhoneOtp,
-                                    child: _working
-                                        ? const SizedBox(
-                                            height: 20,
-                                            width: 20,
-                                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                          )
-                                        : Text(
-                                            localized(ar, 'Send Verification Code', 'إرسال كود التحقق'),
-                                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                                          ),
-                                  ),
-                                ] else ...[
-                                  Text(
-                                    localized(
-                                      ar,
-                                      'Code sent to ${_adminPhoneController.text}. Enter the 6-digit code:',
-                                      'تم إرسال كود التحقق إلى ${_adminPhoneController.text}. أدخل الرمز المكون من 6 أرقام:',
-                                    ),
-                                    style: TextStyle(fontSize: 13, color: kMuted),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  TextField(
-                                    controller: _adminOtpController,
-                                    keyboardType: TextInputType.number,
-                                    maxLength: 6,
-                                    autofocus: true,
-                                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, letterSpacing: 8),
-                                    textAlign: TextAlign.center,
-                                    decoration: InputDecoration(
-                                      hintText: '123456',
-                                      counterText: '',
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                    onSubmitted: (_) {
-                                      if (!_working) _verifyAdminPhoneOtp();
-                                    },
-                                  ),
-                                  const SizedBox(height: 14),
-                                  FilledButton(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: kGreen,
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(vertical: 14),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                    onPressed: _working ? null : _verifyAdminPhoneOtp,
-                                    child: _working
-                                        ? const SizedBox(
-                                            height: 20,
-                                            width: 20,
-                                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                          )
-                                        : Text(
-                                            localized(ar, 'Verify & Enter Owner Workspace', 'تأكيد ودخول لوحة الشريك'),
-                                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                                          ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    alignment: WrapAlignment.spaceBetween,
-                                    spacing: 8,
-                                    runSpacing: 4,
+                                ],
+                              ),
+                            ),
+                          ] else ...[
+                            Container(
+                              padding: const EdgeInsets.all(18),
+                              decoration: innerPanelDecoration,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
                                     children: [
-                                      TextButton(
+                                      _buildPartnerHeroBadge(
+                                        icon: Icons.verified_user_rounded,
+                                        tint: kBrandAccent,
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Text(
+                                          _adminPhoneCodeSent
+                                              ? localized(ar, 'Enter Verification Code', 'أدخل رمز التحقق')
+                                              : localized(ar, 'Email or Phone Login', 'الدخول بالهاتف أو البريد'),
+                                          style: hagzyTextStyle(
+                                            arabic: ar,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 15.5,
+                                            color: kInk,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        icon: Icon(Icons.close_rounded,
+                                            size: 20, color: kMuted),
                                         onPressed: _working
                                             ? null
                                             : () => setState(() {
+                                                  _adminShowPhoneAuth = false;
                                                   _adminPhoneCodeSent = false;
-                                                  _adminOtpController.clear();
+                                                  _loginError = null;
                                                 }),
-                                        child: Text(
-                                          localized(ar, 'Change Email / Phone', 'تغيير البريد / الهاتف'),
-                                          style: const TextStyle(fontSize: 12.5),
-                                        ),
-                                      ),
-                                      TextButton(
-                                        onPressed: _working ? null : _sendAdminPhoneOtp,
-                                        child: Text(
-                                          localized(ar, 'Resend Code', 'إعادة إرسال الكود'),
-                                          style: const TextStyle(fontSize: 12.5),
-                                        ),
                                       ),
                                     ],
                                   ),
+                                  const SizedBox(height: 16),
+                                  if (!_adminPhoneCodeSent) ...[
+                                    TextField(
+                                      controller: _adminPhoneController,
+                                      keyboardType: TextInputType.emailAddress,
+                                      textInputAction: TextInputAction.done,
+                                      decoration: _partnerInputDecoration(
+                                        ar: ar,
+                                        label: localized(ar, 'Email or Phone Number', 'البريد الإلكتروني أو رقم الهاتف'),
+                                        hint: localized(ar, 'owner@venue.com or 010XXXXXXXX', '010XXXXXXXX أو owner@venue.com'),
+                                        icon: Icons.alternate_email_rounded,
+                                      ),
+                                      onSubmitted: (_) {
+                                        if (!_working) _sendAdminPhoneOtp();
+                                      },
+                                    ),
+                                    const SizedBox(height: 14),
+                                    FilledButton(
+                                      style: primaryButtonStyle,
+                                      onPressed: _working ? null : _sendAdminPhoneOtp,
+                                      child: _working
+                                          ? SizedBox(
+                                              height: 20,
+                                              width: 20,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: kAccentOnSurface,
+                                              ),
+                                            )
+                                          : Text(
+                                              localized(ar, 'Send Verification Code', 'إرسال كود التحقق'),
+                                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                                            ),
+                                    ),
+                                  ] else ...[
+                                    Text(
+                                      localized(
+                                        ar,
+                                        'Code sent to ${_adminPhoneController.text}. Enter the 6-digit code:',
+                                        'تم إرسال كود التحقق إلى ${_adminPhoneController.text}. أدخل الرمز المكون من 6 أرقام:',
+                                      ),
+                                      style: hagzyTextStyle(
+                                        arabic: ar,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                        color: kMuted,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    TextField(
+                                      controller: _adminOtpController,
+                                      keyboardType: TextInputType.number,
+                                      maxLength: 6,
+                                      autofocus: true,
+                                      textInputAction: TextInputAction.done,
+                                      style: hagzyMonoStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 8,
+                                        color: kInk,
+                                      ),
+                                      textAlign: TextAlign.center,
+                                      decoration: _partnerInputDecoration(
+                                        ar: ar,
+                                        label: localized(ar, '6-digit code', 'الرمز من 6 أرقام'),
+                                        hint: '123456',
+                                      ).copyWith(counterText: ''),
+                                      onSubmitted: (_) {
+                                        if (!_working) _verifyAdminPhoneOtp();
+                                      },
+                                    ),
+                                    const SizedBox(height: 14),
+                                    FilledButton(
+                                      style: primaryButtonStyle,
+                                      onPressed: _working ? null : _verifyAdminPhoneOtp,
+                                      child: _working
+                                          ? SizedBox(
+                                              height: 20,
+                                              width: 20,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: kAccentOnSurface,
+                                              ),
+                                            )
+                                          : Text(
+                                              localized(ar, 'Verify & Enter Owner Workspace', 'تأكيد ودخول لوحة الشريك'),
+                                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                                            ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      children: [
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                              foregroundColor: kMuted),
+                                          onPressed: _working
+                                              ? null
+                                              : () => setState(() {
+                                                    _adminPhoneCodeSent = false;
+                                                    _adminOtpController.clear();
+                                                  }),
+                                          child: Text(
+                                            localized(ar, 'Change Email / Phone', 'تغيير البريد / الهاتف'),
+                                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                          ),
+                                        ),
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                              foregroundColor: kInk),
+                                          onPressed: _working ? null : _sendAdminPhoneOtp,
+                                          child: Text(
+                                            localized(ar, 'Resend Code', 'إعادة إرسال الكود'),
+                                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ],
-                              ],
-                            ),
-                          ),
-                        ],
-                        if (_loginError != null) ...[
-                          const SizedBox(height: 14),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: kDarkMode.value
-                                  ? kError.withValues(alpha: 0.14)
-                                  : const Color(0xFFFEF2F2),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: kDarkMode.value
-                                    ? kError.withValues(alpha: 0.45)
-                                    : const Color(0xFFFCA5A5),
                               ),
                             ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.error_outline_rounded,
-                                    color: kError, size: 20),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _loginError!,
-                                    style: TextStyle(
+                          ],
+                          if (_loginError != null) ...[
+                            const SizedBox(height: 14),
+                            Container(
+                              padding: const EdgeInsets.all(13),
+                              decoration: BoxDecoration(
+                                color: kError.withValues(alpha: 0.10),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: kError.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.error_outline_rounded,
+                                      color: kError, size: 20),
+                                  const SizedBox(width: 9),
+                                  Expanded(
+                                    child: Text(
+                                      _loginError!,
+                                      style: hagzyTextStyle(
+                                        arabic: ar,
                                         color: kError,
                                         fontSize: 13,
-                                        fontWeight: FontWeight.w600),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
+                          ],
+                          const SizedBox(height: 18),
+                          Text(
+                            localized(
+                              ar,
+                              'Protected Access: Administrative privileges are strictly restricted to verified owner credentials.',
+                              'وصول محمي: صلاحيات الإدارة مقتصرة فقط على الشركاء وأصحاب الأماكن المعتمدين.',
+                            ),
+                            style: hagzyTextStyle(
+                              arabic: ar,
+                              color: kMuted,
+                              fontSize: 12.0,
+                              fontWeight: FontWeight.w500,
+                              height: 1.45,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ] else ...[
+                          Text(
+                            localized(
+                              ar,
+                              'Connect your Hagzy API backend to enable administrative access.',
+                              'اتصل بخادم حجزي لتفعيل صلاحيات لوحة الشريك والإدارة.',
+                            ),
+                            style: hagzyTextStyle(
+                              arabic: ar,
+                              color: kMuted,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            textAlign: TextAlign.center,
                           ),
                         ],
-                        const SizedBox(height: 18),
-                        Text(
-                          localized(
-                            ar,
-                            'Protected Access: Administrative privileges are strictly restricted to verified owner credentials.',
-                            'وصول محمي: صلاحيات الإدارة مقتصرة فقط على الشركاء وأصحاب الأماكن المعتمدين.',
-                          ),
-                          style: TextStyle(color: kMuted, fontSize: 12.0, height: 1.4),
-                          textAlign: TextAlign.center,
-                        ),
-                      ] else ...[
-                        Text(
-                          'Connect your Hagzy API backend to enable administrative access.',
-                          style: TextStyle(color: kMuted, fontSize: 13),
-                          textAlign: TextAlign.center,
-                        ),
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
     );
   }
 }

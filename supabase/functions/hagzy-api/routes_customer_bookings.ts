@@ -203,6 +203,29 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
     });
   });
 
+  const formatPartnerRequest = (r: Record<string, any> | null) => {
+    if (!r) return null;
+    const notes = r.extra?.notes || '';
+    const rejectionReason = r.rejection_reason || r.extra?.rejectionReason || '';
+    return {
+      ...r,
+      userId: r.user_id || '',
+      ownerName: r.owner_name || '',
+      ownerEmail: r.owner_email || '',
+      ownerPhone: r.owner_phone || '',
+      venueName: r.venue_name || '',
+      venueType: r.category || 'padel',
+      city: r.city || 'Cairo',
+      address: r.address || '',
+      notes,
+      status: r.status || 'pending',
+      createdAt: r.created_at,
+      reviewedAt: r.reviewed_at || undefined,
+      approvedVenueId: r.approved_venue_id || undefined,
+      rejectionReason,
+    };
+  };
+
   // Partner onboarding requests
   app.post('/api/partner/requests', async c => {
     const auth = await requireCustomer(c);
@@ -242,12 +265,17 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       .single();
     if (error) return c.json({ error: error.message }, 500);
 
+    const partnerStatus = auth.userRow.partner_status === 'approved' ? 'approved' : 'pending';
     await supabase
       .from('users')
-      .update({ partner_status: auth.userRow.partner_status === 'approved' ? 'approved' : 'pending' })
+      .update({ partner_status: partnerStatus })
       .eq('id', auth.userRow.id);
 
-    return c.json({ success: true, request: saved });
+    return c.json({
+      success: true,
+      partnerStatus,
+      request: formatPartnerRequest(saved),
+    });
   });
 
   app.get('/api/partner/requests/me', async c => {
@@ -264,9 +292,12 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
     const sanitized = await sanitizeUserResponse(supabase, auth.userRow);
     return c.json({
       success: true,
-      request: myReq || null,
+      request: formatPartnerRequest(myReq),
       partnerStatus: sanitized.partnerStatus,
       isPartner: sanitized.isPartner,
+      isOwner: sanitized.role === 'owner' || sanitized.isAdmin === true,
+      isAdmin: sanitized.isAdmin === true,
+      role: sanitized.role,
       venueIds: sanitized.venueIds,
     });
   });
@@ -422,17 +453,10 @@ export function registerCustomerAndBookingRoutes(app: Hono) {
       finalPrice = Number(body.price);
     }
 
-    let ownerRow = resolved?.userRow || null;
-    if (!ownerRow && !isAdmin) {
-      const cleanEmail = String(body.email || '').trim().toLowerCase();
-      const normPhone = normalizeLocalPhone(body.phone || body.customerPhone);
-      if (cleanEmail || normPhone) {
-        ownerRow = await findUserByIdentity(supabase, {
-          email: cleanEmail,
-          phone: normPhone,
-        });
-      }
-    }
+    // Only bind customerId when the caller is genuinely authenticated;
+    // unauthenticated guest bookings remain unowned so guest payment intents work without 401
+    // and can be claimed after verified sign-in via claimCustomerBookings.
+    const ownerRow = resolved?.userRow || null;
 
     const chargeWallet = !isAdmin && body.paymentMethod === 'wallet';
     if (chargeWallet && !resolved?.userRow) {

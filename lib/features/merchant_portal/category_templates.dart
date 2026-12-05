@@ -128,6 +128,69 @@ class CategoryTemplates {
           ),
         ];
 
+      case 'gym':
+        return [
+          BookableUnit(
+            id: 'unit_gym_day_pass',
+            venueId: venueId,
+            category: 'gym',
+            unitName: 'Full Gym Day Pass',
+            unitNameAr: 'تذكرة دخول جيم يوم كامل',
+            pricingMode: PricingMode.timePass,
+            basePriceEgp: 150.0,
+            pricingTiers: {'hourly': 100, 'day_pass': 150, 'weekly': 600},
+            addons: const [
+              UnitAddon(id: 'add_inbody', name: 'InBody Analysis', nameAr: 'تحليل InBody للجسم', price: 75),
+              UnitAddon(id: 'add_towel_locker', name: 'VIP Locker & Towel', nameAr: 'خزانة VIP ومنشفة', price: 40),
+            ],
+            minCapacity: 1,
+            maxCapacity: 1,
+            specsMetadata: {'weights': true, 'cardio': true, 'sauna': true},
+          ),
+          BookableUnit(
+            id: 'unit_gym_private_zone',
+            venueId: venueId,
+            category: 'gym',
+            unitName: 'Private Conditioning Studio',
+            unitNameAr: 'منطقة تدريب خاصة (ساعة)',
+            pricingMode: PricingMode.hourlyFlat,
+            basePriceEgp: 250.0,
+            minCapacity: 1,
+            maxCapacity: 4,
+          ),
+        ];
+
+      case 'personal_trainer':
+        return [
+          BookableUnit(
+            id: 'unit_pt_1on1',
+            venueId: venueId,
+            category: 'personal_trainer',
+            unitName: '1-on-1 Personal Training Session',
+            unitNameAr: 'حصة تدريب شخصي فردية (1-on-1)',
+            pricingMode: PricingMode.hourlyFlat,
+            basePriceEgp: 350.0,
+            addons: const [
+              UnitAddon(id: 'add_nutrition', name: 'Custom Meal & Macro Plan', nameAr: 'برنامج غذائي مخصص', price: 200),
+            ],
+            minCapacity: 1,
+            maxCapacity: 1,
+            specsMetadata: {'certified_coach': true, 'assessment': true},
+          ),
+          BookableUnit(
+            id: 'unit_pt_duo',
+            venueId: venueId,
+            category: 'personal_trainer',
+            unitName: 'Couples / Duo PT Session (2 Athletes)',
+            unitNameAr: 'حصة تدريب شخصي ثنائية (لاعبين)',
+            pricingMode: PricingMode.hourlyTieredCapacity,
+            basePriceEgp: 500.0,
+            pricingTiers: {'1': 350, '2': 500},
+            minCapacity: 1,
+            maxCapacity: 2,
+          ),
+        ];
+
       case 'court':
       default:
         return [

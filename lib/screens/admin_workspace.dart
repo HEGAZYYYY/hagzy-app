@@ -23,6 +23,12 @@ Venue venueFromHagzyVenue(HagzyVenue v) {
       v.categories.contains('coworking') ||
       v.categories.contains('study')) {
     type = VenueType.workspace;
+  } else if (v.categories.contains('gym') ||
+      v.categories.contains('personal_trainer') ||
+      v.categories.contains('fitness') ||
+      v.categories.contains('trainer') ||
+      v.categories.contains('pt')) {
+    type = VenueType.fitness;
   }
 
   return Venue(

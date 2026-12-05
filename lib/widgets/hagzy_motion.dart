@@ -709,6 +709,7 @@ class HagzySwipeTabView extends StatefulWidget {
 class _HagzySwipeTabViewState extends State<HagzySwipeTabView> {
   late PageController _controller;
   int? _programmaticTarget;
+  int _programmaticToken = 0;
   bool _userDragging = false;
 
   int get _maxIndex => math.max(0, widget.children.length - 1);
@@ -727,8 +728,12 @@ class _HagzySwipeTabViewState extends State<HagzySwipeTabView> {
     final target = widget.selectedIndex.clamp(0, _maxIndex);
     if (target != oldWidget.selectedIndex) {
       if (!_controller.hasClients || !_controller.position.haveDimensions) {
+        final token = ++_programmaticToken;
+        _programmaticTarget = target;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_controller.hasClients) return;
+          if (!mounted || !_controller.hasClients || _programmaticToken != token) {
+            return;
+          }
           final resolved = widget.selectedIndex.clamp(0, _maxIndex);
           _programmaticTarget = resolved;
           _controller.jumpToPage(resolved);
@@ -740,24 +745,26 @@ class _HagzySwipeTabViewState extends State<HagzySwipeTabView> {
           (_controller.page ?? _controller.initialPage.toDouble()).round();
       if (current != target) {
         widget.livePositionNotifier?.value = null;
-        if (HagzyMotion.reduced(context)) {
+        final token = ++_programmaticToken;
+        final distance = (target - current).abs();
+        // Jump across non-adjacent tabs (e.g. Home -> Bookings) so PageView never
+        // mounts or sweeps through intermediate tabs (e.g. Explore).
+        if (HagzyMotion.reduced(context) || distance > 1) {
           _programmaticTarget = target;
           _controller.jumpToPage(target);
           _programmaticTarget = null;
         } else {
           _programmaticTarget = target;
-          final distance = (target - current).abs();
-          final duration = distance <= 1
-              ? const Duration(milliseconds: 280)
-              : const Duration(milliseconds: 320);
           _controller
               .animateToPage(
                 target,
-                duration: duration,
+                duration: const Duration(milliseconds: 260),
                 curve: HagzyMotion.curveRelease,
               )
               .whenComplete(() {
-            if (mounted && _programmaticTarget == target) {
+            if (mounted &&
+                _programmaticToken == token &&
+                _programmaticTarget == target) {
               _programmaticTarget = null;
             }
           });
@@ -796,6 +803,7 @@ class _HagzySwipeTabViewState extends State<HagzySwipeTabView> {
     if (notification is ScrollStartNotification) {
       if (notification.dragDetails != null) {
         _userDragging = true;
+        _programmaticToken++;
         _programmaticTarget = null;
         if (widget.dismissKeyboardOnSwipe) {
           FocusManager.instance.primaryFocus?.unfocus();
@@ -815,17 +823,15 @@ class _HagzySwipeTabViewState extends State<HagzySwipeTabView> {
       if (_userDragging) {
         _userDragging = false;
         widget.livePositionNotifier?.value = null;
+      } else if (_programmaticTarget == null) {
+        widget.livePositionNotifier?.value = null;
       }
-      _programmaticTarget = null;
     }
     return false;
   }
 
   void _handlePageChanged(int index) {
     if (_programmaticTarget != null) {
-      if (index == _programmaticTarget) {
-        _programmaticTarget = null;
-      }
       return;
     }
     if (index != widget.selectedIndex) {

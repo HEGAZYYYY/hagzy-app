@@ -3,7 +3,7 @@ import '../../core/models/models_v2.dart';
 import '../../theme/hagzy_theme.dart';
 
 /// Visual "Hagzy Lifestyle Passport" card — Brushed Obsidian Hardware Pass
-/// showcasing 100-pt dynamic reliability score, zero-deposit perks, and wallet balance.
+/// showcasing 100-pt dynamic reliability score, zero-deposit perks, and member tier.
 class UserReliabilityPassportCard extends StatelessWidget {
   const UserReliabilityPassportCard({
     super.key,
@@ -285,51 +285,36 @@ class UserReliabilityPassportCard extends StatelessWidget {
                     Container(width: 1, height: 34, color: kBorder),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: InkWell(
-                        onTap: onTopUpTap,
-                        borderRadius:
-                            BorderRadius.circular(HagzyTokens.radiusSmall),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    isArabic
-                                        ? 'رصيد المحفظة'
-                                        : 'Hagzy Balance',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: kMuted,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                if (onTopUpTap != null) ...[
-                                  const SizedBox(width: 4),
-                                  const Icon(
-                                    Icons.add_circle_outline_rounded,
-                                    size: 13,
-                                    color: kVermilion,
-                                  ),
-                                ],
-                              ],
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isArabic ? 'المستوى' : 'Perk Tier',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: kMuted,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${profile.hagzyWalletBalance.toStringAsFixed(0)} ${isArabic ? 'ج.م' : 'EGP'}',
-                              style: hagzyMonoStyle(
-                                color: kVermilion,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                                arabic: isArabic,
-                              ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            unlocksZeroDeposit
+                                ? (isArabic ? 'VIP ٠٪' : 'VIP 0%')
+                                : (isHighRisk
+                                    ? (isArabic ? 'مراجعة' : 'Review')
+                                    : (isArabic ? 'عادي' : 'Standard')),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: hagzyMonoStyle(
+                              color: unlocksZeroDeposit ? kSuccess : kVermilion,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                              arabic: isArabic,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ],

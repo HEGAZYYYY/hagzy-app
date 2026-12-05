@@ -35,7 +35,8 @@ void main() {
 
       expect(find.text('Top Up'), findsNothing);
       expect(find.text('شحن'), findsNothing);
-      expect(find.text('Booking Credits'), findsOneWidget);
+      expect(find.text('Booking Credits'), findsNothing);
+      expect(find.text('Hagzy Wallet'), findsNothing);
 
       await tester.pumpWidget(
         MaterialApp(
@@ -80,7 +81,10 @@ void main() {
 
       expect(find.text('Top Up'), findsNothing);
       expect(find.text('شحن'), findsNothing);
-      expect(find.text('Credits'), findsOneWidget);
+      expect(find.text('Credits'), findsNothing);
+      expect(find.text('Booking Credits'), findsNothing);
+      expect(find.text('Language'), findsWidgets);
+      expect(find.text('Hagzy Wallet'), findsNothing);
     },
   );
 

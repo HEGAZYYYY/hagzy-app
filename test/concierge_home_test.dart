@@ -87,14 +87,9 @@ void main() {
 
     // First-name personalized greeting
     expect(find.textContaining('Mohamed'), findsOneWidget);
-    // Wallet pill shows live balance and navigates to Bookings on tap
-    final walletPill = find.byKey(const Key('concierge_wallet_pill'));
-    expect(walletPill, findsOneWidget);
-    expect(find.textContaining('250 EGP'), findsOneWidget);
-
-    await tester.tap(walletPill);
-    await tester.pumpAndSettle();
-    expect(openedBookings, 1);
+    // Wallet pill is hidden when top-up / wallet UI is removed
+    expect(find.byKey(const Key('concierge_wallet_pill')), findsNothing);
+    expect(openedBookings, 0);
 
     // Next Up confirmed pass banner renders and navigates to Bookings on tap
     final banner = find.byKey(const Key('concierge_booking_banner'));
@@ -103,7 +98,7 @@ void main() {
 
     await tester.tap(banner);
     await tester.pumpAndSettle();
-    expect(openedBookings, 2);
+    expect(openedBookings, 1);
   });
 
   testWidgets(
@@ -152,7 +147,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('محمد'), findsOneWidget);
-    expect(find.byKey(const Key('concierge_wallet_pill')), findsOneWidget);
+    expect(find.byKey(const Key('concierge_wallet_pill')), findsNothing);
     expect(find.byKey(const Key('concierge_booking_banner')), findsOneWidget);
     expect(find.text('ادفع'), findsOneWidget);
 

@@ -845,7 +845,9 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                             .toString()
                             .toLowerCase()
                             .contains('test');
-                        if (isTestEnv && input.isNotEmpty) {
+                        if (isTestEnv &&
+                            input.isNotEmpty &&
+                            widget.onManualProofSubmitted != null) {
                           final isInsta =
                               _selectedTab == PaymentMethodTab.instaPay;
                           widget.onManualProofSubmitted?.call(
@@ -878,11 +880,15 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                     : Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Text(
-                            _localized('Create Payment Request', 'إنشاء طلب الدفع'),
-                            style: const TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w800,
+                          Flexible(
+                            child: Text(
+                              _localized('Create Payment Request', 'إنشاء طلب الدفع'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -972,21 +978,27 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Row(
-          children: [
-            Icon(Icons.lock_clock_rounded,
-                color: isDark ? kBrandAccent : kObsidian, size: 16),
-            const SizedBox(width: 6),
-            Text(
-              _localized('15-min slot hold active', 'حجز مؤقت ١٥ دقيقة'),
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: isDark ? kBrandAccent : kObsidian,
+        Expanded(
+          child: Row(
+            children: [
+              Icon(Icons.lock_clock_rounded,
+                  color: isDark ? kBrandAccent : kObsidian, size: 16),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  _localized('15-min slot hold active', 'حجز مؤقت ١٥ دقيقة'),
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: isDark ? kBrandAccent : kObsidian,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
+        const SizedBox(width: 8),
         Text(
           '${effectivePayableAmount.toStringAsFixed(0)} ${_localized('EGP', 'ج.م')}',
           style: hagzyMonoStyle(
@@ -1340,8 +1352,9 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
             child: Row(
               children: [
                 const HagzyBrandLoader(
+                  key: ValueKey<String>('payment_wait_brand_loader'),
                   size: 28,
-                  variant: HagzyBrandVariant.obsidian,
+                  variant: HagzyBrandVariant.volt,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -1464,10 +1477,15 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      _localized('Exact Amount to Transfer:', 'المبلغ المطلوب تحويله بالظبط:'),
-                      style: TextStyle(fontSize: 13, color: kMuted, fontWeight: FontWeight.w600),
+                    Expanded(
+                      child: Text(
+                        _localized('Exact Amount to Transfer:', 'المبلغ المطلوب تحويله بالظبط:'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: kMuted, fontWeight: FontWeight.w600),
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       '${_formatPayableAmount(intent.expectedAmount)} ${_localized("EGP", "ج.م")}',
                       style: TextStyle(
@@ -1702,8 +1720,9 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                 ),
                 const SizedBox(height: 22),
                 const HagzyBrandLoader(
+                  key: ValueKey<String>('payment_verified_brand_loader'),
                   size: 36,
-                  variant: HagzyBrandVariant.obsidian,
+                  variant: HagzyBrandVariant.volt,
                 ),
               ],
             ),

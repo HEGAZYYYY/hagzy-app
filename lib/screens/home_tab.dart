@@ -267,8 +267,8 @@ class HomeTab extends StatelessWidget {
         : localized(arabic, 'Welcome to Hagzy', 'أهلاً بك في حجزي');
     final subtitle = localized(
       arabic,
-      'Book courts, salons, gaming lounges & workspaces in seconds.',
-      'احجز ملاعب، صالونات، ألعاب ومساحات عمل في ثوانٍ.',
+      'Book courts, gyms & trainers, salons, lounges & workspaces.',
+      'احجز ملاعب، جيم ومدربين، صالونات، ألعاب ومساحات عمل.',
     );
     final areaLabel = governorateName(currentArea, arabic);
 
@@ -317,45 +317,6 @@ class HomeTab extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            if (isSignedIn && walletBalance != null)
-              HagzyTap(
-                key: const Key('concierge_wallet_pill'),
-                scaleDown: 0.95,
-                haptic: HagzyHapticStyle.selection,
-                onTap: onOpenBookings,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 36),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: kPanel,
-                    borderRadius:
-                        BorderRadius.circular(HagzyTokens.radiusFull),
-                    border: Border.all(color: kBorder),
-                    boxShadow: HagzyTheme.subtleShadow,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.account_balance_wallet_rounded,
-                        size: 15,
-                        color: kBrandAccent,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${formatMoney(walletBalance!)} ${localized(arabic, 'EGP', 'ج.م')}',
-                        style: hagzyMonoStyle(
-                          color: kInk,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          arabic: arabic,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -498,6 +459,13 @@ class HomeTab extends StatelessWidget {
         subtitle: localized(arabic, 'Study & Studios', 'مذاكرة واستوديوهات'),
         icon: Icons.workspaces_rounded,
       ),
+      (
+        key: const Key('home_portal_fitness'),
+        type: VenueType.fitness,
+        title: localized(arabic, 'Gym & PT', 'جيم ومدربين'),
+        subtitle: localized(arabic, 'Gyms & Trainers', 'جيم وتدريب شخصي'),
+        icon: Icons.fitness_center_rounded,
+      ),
     ];
 
     Widget buildCard(({
@@ -626,6 +594,10 @@ class HomeTab extends StatelessWidget {
               Expanded(child: buildCard(portals[3])),
             ],
           ),
+          if (portals.length > 4) ...[
+            const SizedBox(height: 10),
+            buildCard(portals[4]),
+          ],
         ],
         const SizedBox(height: 12),
         SizedBox(

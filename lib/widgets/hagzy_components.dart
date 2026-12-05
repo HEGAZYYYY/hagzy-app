@@ -533,10 +533,8 @@ class HagzySheetShell extends StatelessWidget {
     final screenHeight = MediaQuery.sizeOf(context).height;
     final bottomInset =
         includeKeyboardInset ? MediaQuery.viewInsetsOf(context).bottom : 0.0;
-    final topHairline =
+    final sheetBorderColor =
         isDark ? Colors.white.withValues(alpha: 0.10) : kBorder;
-    final sideHairline =
-        isDark ? Colors.white.withValues(alpha: 0.08) : kBorder;
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: Center(
@@ -552,11 +550,7 @@ class HagzySheetShell extends StatelessWidget {
               borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(24),
               ),
-              border: Border(
-                top: BorderSide(color: topHairline, width: 1.0),
-                left: BorderSide(color: sideHairline, width: 1.0),
-                right: BorderSide(color: sideHairline, width: 1.0),
-              ),
+              border: Border.all(color: sheetBorderColor, width: 1.0),
               boxShadow: HagzyTheme.floatingShadow,
             ),
             child: SafeArea(

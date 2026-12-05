@@ -108,74 +108,6 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
     super.dispose();
   }
 
-  Widget _buildWalletCard(bool arabic) {
-    final balance = widget.walletBalance;
-    if (balance <= 0) {
-      return const SizedBox.shrink();
-    }
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: kPanel,
-        borderRadius: BorderRadius.circular(HagzyTokens.radiusLarge),
-        border: Border.all(
-          color: kBorder,
-          width: 1.0,
-        ),
-        boxShadow: HagzyTheme.subtleShadow,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: kSurfaceTint,
-                borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
-              ),
-              child: Icon(
-                Icons.account_balance_wallet_rounded,
-                color: kBrandAccent,
-                size: 21,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    localized(arabic, 'Booking Credits', 'رصيد الحجوزات'),
-                    style: TextStyle(
-                      color: kMuted,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  HagzyAnimatedValue(
-                    valueKey: balance.toStringAsFixed(0),
-                    child: Text(
-                      '${formatMoney(balance)} ${localized(arabic, 'EGP available', 'جنيه متاح')}',
-                      style: hagzyMonoStyle(
-                        color: kInk,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 18,
-                        arabic: arabic,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return _buildBookings(context);
@@ -227,10 +159,8 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                 'ستظهر حجوزاتك هنا.'),
             icon: Icons.calendar_month_outlined,
           ),
-          const SizedBox(height: 14),
-          _buildWalletCard(arabic),
           if (!widget.isSignedIn) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
@@ -259,7 +189,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                           style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: kInk),
                         ),
                         Text(
-                          localized(arabic, 'Sync wallet balance & active reservations', 'مزامنة رصيد المحفظة والحجوزات'),
+                          localized(arabic, 'Sync your active reservations & QR passes', 'مزامنة حجوزاتك النشطة وتذاكر الدخول'),
                           style: TextStyle(fontSize: 12.0, color: kMuted),
                         ),
                       ],
@@ -320,33 +250,12 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
               isWide ? 48 : 104,
             ),
             children: [
-        if (isWide)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                flex: 6,
-                child: IntroCard(
-                  title: localized(arabic, 'Your Bookings', 'حجوزاتك'),
-                  subtitle: localized(arabic, 'Keep track of upcoming reservations.',
-                      'تابع حجوزاتك القادمة.'),
-                  icon: Icons.calendar_month_outlined,
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(flex: 5, child: _buildWalletCard(arabic)),
-            ],
-          )
-        else ...[
-          IntroCard(
-            title: localized(arabic, 'Your Bookings', 'حجوزاتك'),
-            subtitle: localized(arabic, 'Keep track of upcoming reservations.',
-                'تابع حجوزاتك القادمة.'),
-            icon: Icons.calendar_month_outlined,
-          ),
-          const SizedBox(height: 10),
-          _buildWalletCard(arabic),
-        ],
+        IntroCard(
+          title: localized(arabic, 'Your Bookings', 'حجوزاتك'),
+          subtitle: localized(arabic, 'Keep track of upcoming reservations.',
+              'تابع حجوزاتك القادمة.'),
+          icon: Icons.calendar_month_outlined,
+        ),
         const SizedBox(height: 10),
         Row(
           children: [
@@ -472,8 +381,8 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                           content: Text(
                             localized(
                               arabic,
-                              'Booking cancelled within grace period. Deposit refunded to your Hagzy Wallet!',
-                              'تم إلغاء الحجز ضمن فترة السماح. تم استرداد العربون في محفظة حجزي!',
+                              'Booking cancelled within grace period.',
+                              'تم إلغاء الحجز ضمن فترة السماح.',
                             ),
                           ),
                         ),

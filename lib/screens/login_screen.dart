@@ -422,7 +422,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                 'Could not sign in with Google right now. Please try again or use your email.',
                 'تعذر تسجيل الدخول بحساب جوجل حالياً. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
               )),
-              backgroundColor: kError,
+              backgroundColor: kErrorSnackBarBg,
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -449,7 +449,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                   'Could not verify your Google account token. Please try again or use email sign-in.',
                   'تعذر التحقق من حساب جوجل. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
                 )),
-                backgroundColor: kError,
+                backgroundColor: kErrorSnackBarBg,
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -479,7 +479,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(friendlyError(e, arabic: widget.arabic)),
-                backgroundColor: kError,
+                backgroundColor: kErrorSnackBarBg,
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -548,7 +548,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                   'Could not sign in with Apple right now. Please try again or use your email.',
                   'تعذر تسجيل الدخول بحساب أبل حالياً. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
                 )),
-                backgroundColor: kError,
+                backgroundColor: kErrorSnackBarBg,
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -575,7 +575,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                     'Could not verify your Apple account token. Please try again or use email sign-in.',
                     'تعذر التحقق من حساب أبل. يرجى المحاولة مرة أخرى أو استخدام البريد الإلكتروني.',
                   )),
-                  backgroundColor: kError,
+                  backgroundColor: kErrorSnackBarBg,
                   behavior: SnackBarBehavior.floating,
                 ),
               );
@@ -605,7 +605,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(friendlyError(e, arabic: widget.arabic)),
-                  backgroundColor: kError,
+                  backgroundColor: kErrorSnackBarBg,
                   behavior: SnackBarBehavior.floating,
                 ),
               );

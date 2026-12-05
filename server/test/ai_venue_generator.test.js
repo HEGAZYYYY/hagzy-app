@@ -128,3 +128,24 @@ test('HTTP POST /api/ai/venue-generator requires auth and matches parity', async
   assert.equal(res.json.venue.vodafoneCashNumber, '01015325250');
   assert.ok(res.json.venue.items.length >= 1);
 });
+
+test('Egyptian Heuristic Fallback - Gym & Personal Trainer extraction', () => {
+  const gymVenue = buildFallbackVenueFromTemplateNode(
+    'جيم لياقة حديث في المعادي الساعة بـ 150 جنيه وعربون 25%',
+    'gym',
+    true,
+  );
+  assert.equal(gymVenue.type, 'fitness');
+  assert.equal(gymVenue.category, 'gym');
+  assert.ok(gymVenue.location.includes('المعادي'));
+  assert.equal(gymVenue.items[0].hourlyRate, 150);
+
+  const ptVenue = buildFallbackVenueFromTemplateNode(
+    'مدرب شخصي PT في القاهرة الجديدة الساعة بـ 350 جنيه وعربون 30%',
+    'personal_trainer',
+    true,
+  );
+  assert.equal(ptVenue.type, 'fitness');
+  assert.equal(ptVenue.category, 'personal_trainer');
+  assert.equal(ptVenue.items[0].hourlyRate, 350);
+});

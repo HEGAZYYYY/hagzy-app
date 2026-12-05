@@ -406,8 +406,20 @@ class _HagzyBrandLoaderState extends State<HagzyBrandLoader>
     if (!isHagzyTestRuntime) {
       _ctrl = AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 1500),
+        duration: const Duration(milliseconds: 1400),
       )..repeat();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ctrl = _ctrl;
+    if (ctrl == null) return;
+    if (HagzyMotion.reduced(context)) {
+      if (ctrl.isAnimating) ctrl.stop();
+    } else if (!ctrl.isAnimating) {
+      ctrl.repeat();
     }
   }
 
@@ -433,15 +445,14 @@ class _HagzyBrandLoaderState extends State<HagzyBrandLoader>
         animation: ctrl,
         builder: (context, _) {
           final t = ctrl.value;
-          final eased = Curves.easeInOutCubic.transform(t);
-          final sweep = 0.65 + 0.35 * math.sin(t * math.pi);
-          final pulse = 0.86 + 0.22 * math.sin(t * math.pi);
+          final sweep = 0.80 + 0.20 * math.sin(t * 2 * math.pi);
+          final pulse = 0.88 + 0.18 * math.sin(t * 2 * math.pi);
           return HagzyBrandSymbol(
             size: widget.size,
             variant: widget.variant,
             wingLockProgress: sweep,
             coreScale: pulse,
-            coreRotationRadians: eased * math.pi,
+            coreRotationRadians: t * 2 * math.pi,
           );
         },
       );

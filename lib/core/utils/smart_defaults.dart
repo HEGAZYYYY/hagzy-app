@@ -38,13 +38,15 @@ enum DiscoveryVibe {
       };
 
   List<String> get recommendedCategories => switch (this) {
-        DiscoveryVibe.dayProductivity => ['workspace', 'barber'],
+        DiscoveryVibe.dayProductivity => ['workspace', 'barber', 'gym', 'personal_trainer'],
         DiscoveryVibe.eveningHangout => [
             'playstation',
             'billiards',
             'ping_pong',
             'escape_room',
             'court',
+            'gym',
+            'personal_trainer',
           ],
         DiscoveryVibe.lateNightAfterHours => [
             'playstation',

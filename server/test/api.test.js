@@ -887,3 +887,34 @@ test('one customer can book two separate venues (including overlapping time & 0-
   assert.ok(ids.has(secondRes.json.booking.id));
   assert.ok(ids.has(thirdRes.json.booking.id));
 });
+
+test('unauthenticated guest booking with existing user phone remains unowned and allows payment intent creation without 401', async () => {
+  // cust (01011112222) is already registered in before(); guest submits the same phone unauthenticated
+  const guestBookingRes = await call('POST', '/api/bookings', {
+    body: booking({
+      customer: 'Guest Checkout',
+      phone: '01011112222',
+      startsAt: slot(35),
+      durationMinutes: 60,
+    }),
+  });
+  assert.equal(guestBookingRes.status, 200);
+  const bk = guestBookingRes.json.booking;
+  assert.ok(bk?.id);
+  assert.ok(!bk.customerId, 'Unauthenticated guest booking must not attach existing customerId');
+  assert.ok(!bk.ownerId, 'Unauthenticated guest booking must not attach existing ownerId');
+
+  const guestIntentRes = await call('POST', '/api/payments/intent', {
+    body: {
+      bookingId: bk.id,
+      paymentMethod: 'INSTAPAY',
+      senderIdentifier: 'guest@instapay',
+    },
+  });
+  assert.equal(guestIntentRes.status, 200);
+  assert.ok(guestIntentRes.json.intentId);
+
+  const pollIntentRes = await call('GET', `/api/payments/intent/${guestIntentRes.json.intentId}`);
+  assert.equal(pollIntentRes.status, 200);
+  assert.equal(pollIntentRes.json.user_id, 'guest');
+});

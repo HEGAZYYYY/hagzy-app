@@ -132,6 +132,10 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
       _selectedSubcategory == 'padel' ||
       _selectedSubcategory == 'soccer' ||
       _selectedType == VenueType.sports;
+  bool get isFitness =>
+      _selectedType == VenueType.fitness ||
+      _selectedSubcategory == 'gym' ||
+      _selectedSubcategory == 'personal_trainer';
 
   @override
   void initState() {
@@ -153,6 +157,11 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
       } else if (v.type == VenueType.workspace ||
           v.subCategories.contains('workspace')) {
         _selectedSubcategory = 'workspace';
+      } else if (v.type == VenueType.fitness ||
+          v.subCategories.contains('gym') ||
+          v.subCategories.contains('personal_trainer')) {
+        _selectedSubcategory =
+            v.subCategories.contains('personal_trainer') ? 'personal_trainer' : 'gym';
       } else if (v.type == VenueType.sports) {
         _selectedSubcategory = 'padel';
       } else {
@@ -202,6 +211,8 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
         _selectedSubcategory = 'barbers';
       } else if (_selectedType == VenueType.workspace) {
         _selectedSubcategory = 'workspace';
+      } else if (_selectedType == VenueType.fitness) {
+        _selectedSubcategory = 'gym';
       } else {
         _selectedSubcategory = 'escape_rooms';
       }
@@ -336,6 +347,66 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
         _EditableService(id: 'svc_hair', name: 'Haircut & Styling', price: 100, minutes: 30),
         _EditableService(id: 'svc_beard', name: 'Hot Towel Beard Grooming', price: 70, minutes: 20),
         _EditableService(id: 'svc_vip', name: 'VIP Total Grooming Package', price: 250, minutes: 60),
+      ]);
+    } else if (subcat == 'gym') {
+      _items.addAll([
+        _EditableItem(
+          id: 'gym_day_pass',
+          name: 'Full Gym Day Pass',
+          kind: 'Gym Day Pass',
+          hourlyRate: 150,
+          peakRate: 180,
+          minCapacity: 1,
+          maxCapacity: 1,
+          customDurations: {'60': 100.0, '120': 150.0, '180': 180.0},
+          description: 'Full access to free weights, cardio zone, and locker rooms.',
+          imageUrl: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?auto=format&fit=crop&w=800&q=80',
+        ),
+        _EditableItem(
+          id: 'gym_private_zone',
+          name: 'Private Training Studio',
+          kind: 'Private Zone',
+          hourlyRate: 250,
+          peakRate: 300,
+          minCapacity: 1,
+          maxCapacity: 4,
+          description: 'Private conditioning zone equipped with racks, turf, and dumbbells.',
+          imageUrl: 'https://images.unsplash.com/photo-1540497077202-7c8a3999166f?auto=format&fit=crop&w=800&q=80',
+        ),
+      ]);
+      _services.addAll([
+        _EditableService(id: 'svc_inbody', name: 'InBody Composition Scan', price: 75, minutes: 15),
+        _EditableService(id: 'svc_pt_addon', name: '1-Hour Coach Guidance', price: 250, minutes: 60),
+      ]);
+    } else if (subcat == 'personal_trainer') {
+      _items.addAll([
+        _EditableItem(
+          id: 'pt_1on1',
+          name: '1-on-1 Personal Training Session',
+          kind: 'Personal Trainer',
+          hourlyRate: 350,
+          peakRate: 400,
+          minCapacity: 1,
+          maxCapacity: 1,
+          customDurations: {'60': 350.0, '90': 500.0},
+          description: 'Personalized strength, mobility, and hypertrophy coaching session.',
+          imageUrl: 'https://images.unsplash.com/photo-1571019614242-c5c5dee9f50b?auto=format&fit=crop&w=800&q=80',
+        ),
+        _EditableItem(
+          id: 'pt_duo',
+          name: 'Duo PT Session (2 Athletes)',
+          kind: 'Couples / Duo PT',
+          hourlyRate: 500,
+          peakRate: 550,
+          minCapacity: 2,
+          maxCapacity: 2,
+          description: 'Guided workout program tailored for training partners.',
+          imageUrl: 'https://images.unsplash.com/photo-1581009146145-b5ef050c2e1e?auto=format&fit=crop&w=800&q=80',
+        ),
+      ]);
+      _services.addAll([
+        _EditableService(id: 'svc_nutrition', name: 'Custom Meal & Macro Plan', price: 200, minutes: 30),
+        _EditableService(id: 'svc_assessment', name: 'InBody & Mobility Assessment', price: 100, minutes: 20),
       ]);
     } else {
       _items.addAll([
@@ -535,6 +606,8 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                       (key: 'playstation', labelEn: '🎮 PS5 & Lounge', labelAr: '🎮 ألعاب ولونج', type: VenueType.lounge),
                       (key: 'barbers', labelEn: '💈 Barbershop', labelAr: '💈 صالون حلاقة', type: VenueType.salon),
                       (key: 'workspace', labelEn: '💻 Workspaces', labelAr: '💻 مساحات عمل', type: VenueType.workspace),
+                      (key: 'gym', labelEn: '🏋️ Gym & Fitness', labelAr: '🏋️ جيم ولياقة', type: VenueType.fitness),
+                      (key: 'personal_trainer', labelEn: '💪 Personal Trainer', labelAr: '💪 مدرب شخصي', type: VenueType.fitness),
                     ].map((cat) {
                       final isSel = _selectedSubcategory == cat.key;
                       return Padding(
@@ -574,7 +647,9 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                         ? 'e.g. Master Barber & VIP Lounge'
                         : _selectedType == VenueType.lounge
                             ? 'e.g. Matrix Gaming Lounge & PS5'
-                            : 'e.g. Nile Padel Club',
+                            : _selectedType == VenueType.fitness
+                                ? 'e.g. Iron Peak Gym & PT Studio'
+                                : 'e.g. Nile Padel Club',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     prefixIcon: const Icon(Icons.storefront_rounded),
                   ),
@@ -675,10 +750,12 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                   children: [
                     Expanded(
                       child: _buildSectionHeader(
-                        icon: Icons.meeting_room_rounded,
+                        icon: isFitness ? Icons.fitness_center_rounded : Icons.meeting_room_rounded,
                         title: _selectedType == VenueType.salon
                             ? (isAr ? 'كراسي الحلاقة ومحطات الخدمة' : 'Salon Chairs & Stations')
-                            : (isAr ? 'الغرف، الملاعب والوحدات' : 'Rooms, Courts & Units'),
+                            : (isFitness
+                                ? (isAr ? 'حصص الجيم والمدربين' : 'Passes, Zones & Trainers')
+                                : (isAr ? 'الغرف، الملاعب والوحدات' : 'Rooms, Courts & Units')),
                         textColor: textColor,
                       ),
                     ),
@@ -689,7 +766,9 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                       label: Text(
                         _selectedType == VenueType.salon
                             ? (isAr ? '+ كرسي جديد' : '+ Add Chair')
-                            : (isAr ? '+ إضافة غرفة / ملعب' : '+ Add Room'),
+                            : (isFitness
+                                ? (isAr ? '+ إضافة حصة / مدرب' : '+ Add Session')
+                                : (isAr ? '+ إضافة غرفة / ملعب' : '+ Add Room')),
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
@@ -747,7 +826,11 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                                       height: 44,
                                       color: isDark ? const Color(0xFF1E3A2F) : kSurfaceTint,
                                       child: Icon(
-                                        _selectedType == VenueType.salon ? Icons.chair_rounded : Icons.sports_tennis_rounded,
+                                        _selectedType == VenueType.salon
+                                            ? Icons.chair_rounded
+                                            : (isFitness
+                                                ? Icons.fitness_center_rounded
+                                                : Icons.sports_tennis_rounded),
                                         color: isDark ? kGreenLight : kGreen,
                                         size: 20,
                                       ),
@@ -1249,6 +1332,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
     final isSalon = _selectedType == VenueType.salon || _selectedSubcategory == 'barbers';
     final isEscape = isEscapeRoom;
     final isSports = isSportsVenue;
+    final isFit = isFitness;
 
     final nameCtrl = TextEditingController(
       text: item?.name ??
@@ -1256,7 +1340,9 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
               ? 'Chair ${_items.length + 1}'
               : (isEscape
                   ? 'Room ${_items.length + 1}'
-                  : (isSports ? 'Court ${_items.length + 1}' : 'Unit ${_items.length + 1}'))),
+                  : (isSports
+                      ? 'Court ${_items.length + 1}'
+                      : (isFit ? 'Session ${_items.length + 1}' : 'Unit ${_items.length + 1}')))),
     );
     final kindCtrl = TextEditingController(
       text: item?.kind ??
@@ -1264,13 +1350,15 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
               ? 'Escape Room'
               : (isSports
                   ? (_selectedSubcategory == 'soccer' ? 'Football Pitch' : 'Padel Court')
-                  : (isSalon ? 'Master Station' : 'VIP Lounge'))),
+                  : (isFit
+                      ? (_selectedSubcategory == 'personal_trainer' ? 'Personal Trainer' : 'Gym Pass')
+                      : (isSalon ? 'Master Station' : 'VIP Lounge')))),
     );
     final rateCtrl = TextEditingController(
-      text: item != null ? item.hourlyRate.toStringAsFixed(0) : (isSalon ? '150' : (isEscape ? '150' : '400')),
+      text: item != null ? item.hourlyRate.toStringAsFixed(0) : (isSalon ? '150' : (isEscape ? '150' : (isFit ? '250' : '400'))),
     );
     final peakCtrl = TextEditingController(
-      text: item != null ? item.peakRate.toStringAsFixed(0) : (isSalon ? '150' : (isEscape ? '150' : '400')),
+      text: item != null ? item.peakRate.toStringAsFixed(0) : (isSalon ? '150' : (isEscape ? '150' : (isFit ? '250' : '400'))),
     );
     final minCapCtrl = TextEditingController(
       text: item?.minCapacity != null
@@ -1366,7 +1454,9 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                   ? (isAr ? 'إضافة كرسي حلاقة جديد' : 'Add New Salon Chair')
                   : (isEscape
                       ? (isAr ? 'إضافة غرفة هروب جديدة' : 'Add New Escape Room')
-                      : (isAr ? 'إضافة غرفة أو ملعب جديد' : 'Add New Room or Court')));
+                      : (isFit
+                          ? (isAr ? 'إضافة حصة أو مدرب جديد' : 'Add Gym Pass or Trainer')
+                          : (isAr ? 'إضافة غرفة أو ملعب جديد' : 'Add New Room or Court'))));
 
           return HagzyModalCard(
             isSheet: isSheet,

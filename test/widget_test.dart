@@ -205,19 +205,34 @@ void main() {
       200,
       scrollable: verticalScrollable,
     );
-    await tester.scrollUntilVisible(
-      find.text('10:00 PM'),
-      200,
-      scrollable: verticalScrollable,
-    );
-    await tester.ensureVisible(find.text('10:00 PM'));
+    final detailScrollable = find
+        .ancestor(
+          of: find.text('Evening'),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    for (var i = 0; i < 8; i++) {
+      final box = tester.renderObject(find.text('Evening')) as RenderBox;
+      final topLeft = box.localToGlobal(Offset.zero);
+      if (topLeft.dy >= 80 && topLeft.dy <= 420) break;
+      await tester.drag(detailScrollable, const Offset(0, -250));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('Evening'));
     await tester.pumpAndSettle();
+    for (var i = 0; i < 8; i++) {
+      final box = tester.renderObject(find.text('10:00 PM')) as RenderBox;
+      final topLeft = box.localToGlobal(Offset.zero);
+      if (topLeft.dy >= 80 && topLeft.dy <= 420) break;
+      await tester.drag(detailScrollable, const Offset(0, -250));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('10:00 PM'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Reserve & pay deposit'),
       200,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: detailScrollable,
     );
     await tester.ensureVisible(find.text('Reserve & pay deposit'));
     await tester.pumpAndSettle();
@@ -234,7 +249,7 @@ void main() {
         find.text('Not confirmed until payment is verified'), findsOneWidget);
     expect(find.text('Paymob'), findsNothing);
     expect(find.text('Fawry'), findsNothing);
-    expect(find.text('Pay with Wallet or InstaPay'), findsOneWidget);
+    expect(find.text('Pay via InstaPay or Mobile Wallet'), findsOneWidget);
     expect(find.text('Continue in WhatsApp'), findsOneWidget);
     expect(
       find.textContaining(
@@ -608,9 +623,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Pay Deposit'));
     await tester.pumpAndSettle();
-    expect(find.text('Pay with Wallet or InstaPay'), findsOneWidget);
+    expect(find.text('Pay via InstaPay or Mobile Wallet'), findsOneWidget);
 
-    await tester.tap(find.text('Pay with Wallet or InstaPay'));
+    await tester.tap(find.text('Pay via InstaPay or Mobile Wallet'));
     await tester.pumpAndSettle();
     expect(find.text('arena@instapay'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField).first, 'IPN-776655');
@@ -1147,7 +1162,7 @@ void main() {
     expect(find.text('Book Again'), findsOneWidget);
   });
 
-  testWidgets('customer can tap Privacy & Security and WhatsApp Updates in profile', (tester) async {
+  testWidgets('customer can tap Privacy & Security and Speak with Support in profile', (tester) async {
     SharedPreferences.setMockInitialValues({
       'hagzy_customer_profile_v1': kSignedInCustomerProfile,
     });
@@ -1177,20 +1192,21 @@ void main() {
     Navigator.pop(tester.element(find.text('15-Minute Guaranteed Slot Hold')));
     await tester.pumpAndSettle();
 
-    // Tap WhatsApp Booking Updates
-    final whatsappFinder = find.text('WhatsApp Booking Updates');
-    await tester.ensureVisible(whatsappFinder);
+    // Tap Speak with Support
+    expect(find.text('WhatsApp Booking Updates'), findsNothing);
+    final supportFinder = find.text('Speak with Support');
+    await tester.ensureVisible(supportFinder);
     await tester.pumpAndSettle();
-    expect(whatsappFinder, findsOneWidget);
-    await tester.tap(whatsappFinder);
+    expect(supportFinder, findsOneWidget);
+    await tester.tap(supportFinder);
     await tester.pumpAndSettle();
 
-    // Verify WhatsApp modal appears
-    expect(find.text('Instant Digital Match Pass & QR'), findsOneWidget);
-    expect(find.text('Active on this account'), findsOneWidget);
+    // Verify Support modal appears
+    expect(find.text('Chat on WhatsApp'), findsOneWidget);
+    expect(find.text('Email Support (support@hagzy.shop)'), findsOneWidget);
 
-    // Dismiss WhatsApp modal
-    Navigator.pop(tester.element(find.text('Instant Digital Match Pass & QR')));
+    // Dismiss Support modal
+    Navigator.pop(tester.element(find.text('Chat on WhatsApp')));
     await tester.pumpAndSettle();
   });
 
