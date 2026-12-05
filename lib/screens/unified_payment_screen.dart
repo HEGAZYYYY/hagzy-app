@@ -110,7 +110,7 @@ class UnifiedPaymentScreen extends StatefulWidget {
     required this.amount,
     required this.arabic,
     this.initialMethod = 'instapay',
-    this.receiverIpa = 'hagzy@instapay',
+    this.receiverIpa = 'venue@instapay',
     this.receiverWallet = '01041570557',
     this.prefilledSenderPhone = '',
     this.authToken,
@@ -587,7 +587,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
           backgroundColor: kPanel,
           elevation: 0,
           title: Text(
-            _localized('Pay with Wallet or InstaPay', 'الدفع بالمحفظة أو إنستاباي'),
+            _localized('Confirm Venue Deposit', 'تأكيد عربون الحجز'),
             style: TextStyle(
               color: kInk,
               fontSize: 18,
@@ -1179,8 +1179,8 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
         const SizedBox(height: 8),
         Text(
           _localized(
-            'Important: Enter the exact username of the bank account sending the funds so our automatic verification system can match it in seconds.',
-            'تنبيه: اكتب اسم حساب انستاباي الذي ستقوم بالتحويل منه ليتعرف النظام الآلي على عملية الدفع خلال ثوانٍ.',
+            'Enter the InstaPay handle used for your venue deposit so the venue can confirm your reservation.',
+            'أدخل اسم حساب انستاباي المستخدم لدفع عربون المكان ليتمكن المكان من تأكيد حجزك.',
           ),
           style: TextStyle(fontSize: 12.0, color: kMuted),
         ),

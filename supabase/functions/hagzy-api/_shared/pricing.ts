@@ -90,9 +90,17 @@ export function calculateServerPricing({
   }
 
   const items: any[] = venue.units || venue.items || venue.spaces || [];
-  const unit = items.find((i: any) => String(i.id) === String(itemId));
+  let unit = items.find((i: any) => String(i.id) === String(itemId));
   if (!unit) {
-    throw new PricingError(`Bookable unit '${itemId}' not found in venue`, { statusCode: 404 });
+    if (items.length === 0) {
+      unit = {
+        id: itemId,
+        name: venue.name || 'Standard',
+        hourlyRate: Number(venue.pricePerHour || 0),
+      };
+    } else {
+      throw new PricingError(`Bookable unit '${itemId}' not found in venue`, { statusCode: 404 });
+    }
   }
 
   const duration = Math.max(15, Math.min(720, Number(durationMinutes) || 60));

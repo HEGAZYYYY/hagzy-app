@@ -825,3 +825,65 @@ test('PATCH /api/bookings/:id/reschedule enforces auth, 2h cutoff, and unit over
   assert.equal(okRes.status, 200);
   assert.equal(okRes.json.booking.durationMinutes, 90);
 });
+
+test('one customer can book two separate venues (including overlapping time & 0-unit salon) and GET /api/bookings returns both', async () => {
+  await call('PUT', '/api/admin/venues/test-venue-2', {
+    token: admin,
+    body: {
+      id: 'test-venue-2',
+      name: 'Second Padel Club',
+      nameAr: 'نادي بادل ثاني',
+      type: 'sports',
+      depositPercent: 25,
+      spaces: [{ id: 'court-2', name: 'Court 2', price: 200 }],
+      services: [],
+    },
+  });
+  await call('PUT', '/api/admin/venues/test-salon-zero-units', {
+    token: admin,
+    body: {
+      id: 'test-salon-zero-units',
+      name: 'Zero Unit Barber',
+      nameAr: 'حلاق بدون وحدات',
+      type: 'salon',
+      depositPercent: 25,
+      spaces: [],
+      units: [],
+      items: [],
+      services: [{ id: 'srv-cut', name: 'Haircut', price: 120, minutes: 30 }],
+    },
+  });
+
+  const sharedTime = slot(30);
+  const firstRes = await call('POST', '/api/bookings', {
+    token: cust,
+    body: booking({ venueId, itemId: 'court-1', startsAt: sharedTime, durationMinutes: 60 }),
+  });
+  assert.equal(firstRes.status, 200);
+
+  const secondRes = await call('POST', '/api/bookings', {
+    token: cust,
+    body: booking({ venueId: 'test-venue-2', itemId: 'court-2', startsAt: sharedTime, durationMinutes: 60 }),
+  });
+  assert.equal(secondRes.status, 200);
+
+  const thirdRes = await call('POST', '/api/bookings', {
+    token: cust,
+    body: booking({
+      venueId: 'test-salon-zero-units',
+      itemId: 'test-salon-zero-units_default',
+      startsAt: sharedTime,
+      durationMinutes: 30,
+      services: ['srv-cut'],
+    }),
+  });
+  assert.equal(thirdRes.status, 200);
+  assert.equal(thirdRes.json.booking.price, 120);
+
+  const listRes = await call('GET', '/api/bookings', { token: cust });
+  assert.equal(listRes.status, 200);
+  const ids = new Set(listRes.json.bookings.map(b => b.id));
+  assert.ok(ids.has(firstRes.json.booking.id));
+  assert.ok(ids.has(secondRes.json.booking.id));
+  assert.ok(ids.has(thirdRes.json.booking.id));
+});

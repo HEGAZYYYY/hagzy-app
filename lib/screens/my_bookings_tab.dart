@@ -9,10 +9,8 @@ import '../models/models.dart';
 import '../theme/hagzy_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/qr_pass_modal.dart';
-import 'unified_payment_screen.dart';
 import '../core/models/models_v2.dart';
 import '../features/checkout_psychology/checkout_psychology.dart';
-import '../features/passport_wallet/passport_wallet.dart';
 
 class MyBookingsTab extends StatefulWidget {
   const MyBookingsTab({
@@ -110,75 +108,11 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
     super.dispose();
   }
 
-  Future<void> _topUpWalletDialog(double currentBalance) async {
-    final arabic = widget.arabic;
-    if (!widget.isSignedIn) {
-      widget.onGoToSignIn?.call();
-      return;
-    }
-    TopUpWalletSheet.show(
-      context: context,
-      currentBalance: currentBalance,
-      isArabic: arabic,
-      onProceedToPayment: (amount) async {
-        await Navigator.push<bool>(
-          context,
-          hagzyPageRoute(
-            builder: (ctx) => UnifiedPaymentScreen(
-              bookingId:
-                  'wallet_topup_${DateTime.now().millisecondsSinceEpoch}',
-              amount: amount,
-              arabic: arabic,
-              isWalletTopUp: true,
-              authToken: widget.userToken,
-              api: widget.api,
-              venueName: localized(arabic, 'Hagzy In-App Wallet', 'محفظة حجزي'),
-              slotTimeFormatted: localized(
-                  arabic, 'Instant Wallet Credit', 'شحن فوري للرصيد'),
-              headcount: 1,
-              initialMethod: 'instapay',
-              receiverIpa: 'hagzy@instapay',
-              receiverWallet: '01041570557',
-              onPaymentVerified: () async {
-                await widget.onRefresh?.call();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: kSnackBarBg,
-                      content: Text(localized(
-                        arabic,
-                        'Top-up verified! Your wallet balance has been synced.',
-                        'تم تأكيد شحن المحفظة بنجاح وتحديث رصيدك.',
-                      )),
-                    ),
-                  );
-                }
-              },
-              onManualProofSubmitted: (proofMethod, ref) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: kSnackBarBg,
-                      content: Text(localized(
-                        arabic,
-                        'Top-up request submitted. Balance updates once verified.',
-                        'تم إرسال طلب الشحن. يتم تحديث الرصيد فور تأكيد التحويل.',
-                      )),
-                    ),
-                  );
-                }
-              },
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Widget _buildWalletCard(bool arabic) {
     final balance = widget.walletBalance;
+    if (balance <= 0) {
+      return const SizedBox.shrink();
+    }
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
@@ -213,7 +147,7 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    localized(arabic, 'Hagzy Wallet', 'محفظة حجزي'),
+                    localized(arabic, 'Booking Credits', 'رصيد الحجوزات'),
                     style: TextStyle(
                       color: kMuted,
                       fontWeight: FontWeight.w600,
@@ -234,32 +168,6 @@ class _MyBookingsTabState extends State<MyBookingsTab> {
                     ),
                   ),
                 ],
-              ),
-            ),
-            FilledButton.icon(
-              onPressed: () {
-                HagzyHaptics.light();
-                if (!widget.isSignedIn && widget.onGoToSignIn != null) {
-                  widget.onGoToSignIn!.call();
-                  return;
-                }
-                _topUpWalletDialog(balance);
-              },
-              style: FilledButton.styleFrom(
-                backgroundColor: kAccentSurface,
-                foregroundColor: kAccentOnSurface,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                minimumSize: const Size(44, 44),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
-                ),
-              ),
-              icon: const Icon(Icons.add_rounded, size: 17, color: Colors.white),
-              label: Text(
-                localized(arabic, 'Top Up', 'شحن'),
-                style:
-                    const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
               ),
             ),
           ],

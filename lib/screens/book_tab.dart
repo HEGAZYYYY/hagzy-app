@@ -106,12 +106,33 @@ class _BookTabState extends State<BookTab> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
-  final GlobalKey _bookingSectionKey = GlobalKey();
-  final GlobalKey _spaceStepKey = GlobalKey();
-  final GlobalKey _timeStepKey = GlobalKey();
-  final GlobalKey _quoteStepKey = GlobalKey();
+  final Map<String, GlobalKey> _bookingSectionKeys = {};
+  final Map<String, GlobalKey> _spaceStepKeys = {};
+  final Map<String, GlobalKey> _timeStepKeys = {};
+  final Map<String, GlobalKey> _quoteStepKeys = {};
   String? _suppressCollapseAnimVenueId;
   final Map<String, GlobalKey> _venueCardKeys = {};
+
+  GlobalKey _bookingKeyFor(String venueId) =>
+      _bookingSectionKeys.putIfAbsent(venueId, () => GlobalKey());
+  GlobalKey _spaceKeyFor(String venueId) =>
+      _spaceStepKeys.putIfAbsent(venueId, () => GlobalKey());
+  GlobalKey _timeKeyFor(String venueId) =>
+      _timeStepKeys.putIfAbsent(venueId, () => GlobalKey());
+  GlobalKey _quoteKeyFor(String venueId) =>
+      _quoteStepKeys.putIfAbsent(venueId, () => GlobalKey());
+
+  List<VenueItem> _effectiveItemsFor(Venue venue) {
+    if (venue.items.isNotEmpty) return venue.items;
+    return [
+      VenueItem(
+        id: '${venue.id}_default',
+        name: venue.name,
+        kind: venue.type == VenueType.salon ? 'Chair' : 'Standard',
+        hourlyRate: venue.services.isNotEmpty ? 0 : 150,
+      ),
+    ];
+  }
 
   @override
   void initState() {
@@ -204,7 +225,7 @@ class _BookTabState extends State<BookTab> {
   void _scrollToVenue(String venueId) {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      final bookingCtx = _bookingSectionKey.currentContext;
+      final bookingCtx = _bookingKeyFor(venueId).currentContext;
       if (bookingCtx != null && bookingCtx.mounted) {
         Scrollable.ensureVisible(
           bookingCtx,
@@ -276,6 +297,7 @@ class _BookTabState extends State<BookTab> {
       if (_venueId != value.id) {
         _date = _defaultBookingDate();
         _suppressCollapseAnimVenueId = _venueId;
+        _escapeGroupConfirmed = false;
       }
       if (_suppressCollapseAnimVenueId == value.id) {
         _suppressCollapseAnimVenueId = null;
@@ -283,7 +305,7 @@ class _BookTabState extends State<BookTab> {
       _venueId = value.id;
       final isEscape = value.subCategories.contains('escape_rooms') ||
           value.name.toLowerCase().contains('escape');
-      _itemId = isEscape ? null : value.items.firstOrNull?.id;
+      _itemId = isEscape ? null : _effectiveItemsFor(value).firstOrNull?.id;
       _sportsDurationMinutes = 60;
       _selectedStart = null;
     });
@@ -295,8 +317,10 @@ class _BookTabState extends State<BookTab> {
     final venue = _venuesInSelectedArea()
         .where((v) => v.id == _venueId)
         .firstOrNull;
+    final effectiveItems =
+        venue == null ? const <VenueItem>[] : _effectiveItemsFor(venue);
     final nextItem =
-        venue?.items.where((i) => i.id == itemId).firstOrNull;
+        effectiveItems.where((i) => i.id == itemId).firstOrNull;
     var keepStart = false;
     if (prevStart != null && venue != null && nextItem != null) {
       final estMin = venue.type == VenueType.salon ? 30 : 60;
@@ -311,10 +335,12 @@ class _BookTabState extends State<BookTab> {
       _escapeGroupConfirmed = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final isEscape = venue?.subCategories.contains('escape_rooms') == true ||
-          (venue?.name.toLowerCase().contains('escape') ?? false);
-      final ctx = (isEscape ? _spaceStepKey : _timeStepKey).currentContext;
+      if (!mounted || venue == null) return;
+      final isEscape = venue.subCategories.contains('escape_rooms') ||
+          venue.name.toLowerCase().contains('escape');
+      final ctx =
+          (isEscape ? _spaceKeyFor(venue.id) : _timeKeyFor(venue.id))
+              .currentContext;
       if (ctx != null) {
         Scrollable.ensureVisible(
           ctx,
@@ -327,10 +353,11 @@ class _BookTabState extends State<BookTab> {
   }
 
   void _selectTime(DateTime start) {
+    final activeVenueId = _venueId;
     setState(() => _selectedStart = start);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final ctx = _quoteStepKey.currentContext;
+      if (!mounted || activeVenueId == null) return;
+      final ctx = _quoteKeyFor(activeVenueId).currentContext;
       if (ctx != null) {
         Scrollable.ensureVisible(
           ctx,
@@ -1082,9 +1109,11 @@ class _BookTabState extends State<BookTab> {
     final isEscape = venue != null &&
         (venue.subCategories.contains('escape_rooms') ||
             venue.name.toLowerCase().contains('escape'));
+    final effectiveItems =
+        venue == null ? const <VenueItem>[] : _effectiveItemsFor(venue);
     final item =
-        venue?.items.where((value) => value.id == _itemId).firstOrNull ??
-            (isEscape ? null : venue?.items.firstOrNull);
+        effectiveItems.where((value) => value.id == _itemId).firstOrNull ??
+            (isEscape ? null : effectiveItems.firstOrNull);
     final estimatedMinutes = venue?.type == VenueType.salon
         ? venue!.services.isEmpty
             ? 30
@@ -2395,7 +2424,7 @@ class _BookTabState extends State<BookTab> {
     final isDark = Theme.of(context).brightness == Brightness.dark || kDarkMode.value;
     final activeStep = item == null ? 1 : (_selectedStart == null ? 2 : 3);
     return Container(
-      key: _bookingSectionKey,
+      key: _bookingKeyFor(venue.id),
       margin: const EdgeInsets.only(bottom: 20),
       decoration: BoxDecoration(
         color: kPanel,
@@ -2543,7 +2572,7 @@ class _BookTabState extends State<BookTab> {
                                           subtitle: spaceSub,
                                           done: spaceDone,
                                           active: activeStep == 1,
-                                          onTap: () => _scrollToKey(_spaceStepKey),
+                                          onTap: () => _scrollToKey(_spaceKeyFor(venue.id)),
                                         );
                                       },
                                     ),
@@ -2564,7 +2593,7 @@ class _BookTabState extends State<BookTab> {
                                           : localized(widget.arabic, 'Pick slot', 'اختر وقتاً'),
                                       done: _selectedStart != null,
                                       active: activeStep == 2,
-                                      onTap: () => _scrollToKey(_timeStepKey),
+                                      onTap: () => _scrollToKey(_timeKeyFor(venue.id)),
                                     ),
                                   ),
                                   Padding(
@@ -2584,7 +2613,9 @@ class _BookTabState extends State<BookTab> {
                                       done: false,
                                       active: activeStep == 3,
                                       onTap: () => _scrollToKey(
-                                          _selectedStart != null ? _quoteStepKey : _timeStepKey),
+                                          _selectedStart != null
+                                              ? _quoteKeyFor(venue.id)
+                                              : _timeKeyFor(venue.id)),
                                     ),
                                   ),
                                 ],
@@ -2602,7 +2633,7 @@ class _BookTabState extends State<BookTab> {
                                   // Phase 1: Room Selection (when item == null)
                                   if (item == null) {
                                     return Padding(
-                                      key: _spaceStepKey,
+                                      key: _spaceKeyFor(venue.id),
                                       padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2759,7 +2790,7 @@ class _BookTabState extends State<BookTab> {
                                   final escapeOptions = _getEscapeRoomTierOptions(item);
 
                                   return Padding(
-                                    key: _spaceStepKey,
+                                    key: _spaceKeyFor(venue.id),
                                     padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3244,7 +3275,7 @@ class _BookTabState extends State<BookTab> {
                                                     });
                                                     WidgetsBinding.instance.addPostFrameCallback((_) {
                                                       if (!mounted) return;
-                                                      _scrollToKey(_timeStepKey);
+                                                      _scrollToKey(_timeKeyFor(venue.id));
                                                     });
                                                   },
                                                   icon: const Icon(Icons.check_rounded, size: 18),
@@ -3313,7 +3344,7 @@ class _BookTabState extends State<BookTab> {
                                             ];
 
                                   return Padding(
-                                    key: _spaceStepKey,
+                                    key: _spaceKeyFor(venue.id),
                                     padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3337,7 +3368,7 @@ class _BookTabState extends State<BookTab> {
                                         Wrap(
                                           spacing: 8,
                                           runSpacing: 8,
-                                          children: venue.items.map((val) {
+                                          children: _effectiveItemsFor(venue).map((val) {
                                             final sel = val.id == item?.id;
                                             return CustomPill(
                                               icon: sel ? Icons.check_circle_rounded : venue.type.icon,
@@ -3506,7 +3537,7 @@ class _BookTabState extends State<BookTab> {
                                 }
                                 // STANDARD VENUE FLOW (Salons, Cafes, Lounges):
                                 return Padding(
-                                  key: _spaceStepKey,
+                                  key: _spaceKeyFor(venue.id),
                                   padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -3527,37 +3558,28 @@ class _BookTabState extends State<BookTab> {
                                         ],
                                       ),
                                       const SizedBox(height: 12),
-                                      if (venue.items.isEmpty)
-                                        Text(
-                                          localized(
-                                              widget.arabic,
-                                              'This venue has no bookable spaces yet.',
-                                              'لا توجد مساحات متاحة للحجز حالياً.'),
-                                          style: TextStyle(color: kMuted),
-                                        )
-                                      else
-                                        Wrap(
-                                          spacing: 8,
-                                          runSpacing: 8,
-                                          children: venue.items.map((val) {
-                                            final sel = val.id == item?.id;
-                                            return CustomPill(
-                                              icon: sel
-                                                  ? Icons.check_circle_rounded
-                                                  : venue.type.icon,
-                                              selected: sel,
-                                              label: () {
-                                                final labelName = displayLocalizedTitle(
-                                                    val.name, widget.arabic);
-                                                if (venue.type == VenueType.salon) {
-                                                  return '$labelName · ${formatMoney(val.hourlyRate)} ${localized(widget.arabic, 'EGP/30m', 'ج.م/٣٠ د')}';
-                                                }
-                                                return '$labelName · ${formatMoney(val.hourlyRate)} ${localized(widget.arabic, 'EGP/h', 'ج.م/س')}';
-                                              }(),
-                                              onTap: () => _selectSpace(val.id),
-                                            );
-                                          }).toList(),
-                                        ),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: _effectiveItemsFor(venue).map((val) {
+                                          final sel = val.id == item?.id;
+                                          return CustomPill(
+                                            icon: sel
+                                                ? Icons.check_circle_rounded
+                                                : venue.type.icon,
+                                            selected: sel,
+                                            label: () {
+                                              final labelName = displayLocalizedTitle(
+                                                  val.name, widget.arabic);
+                                              if (venue.type == VenueType.salon) {
+                                                return '$labelName · ${formatMoney(val.hourlyRate)} ${localized(widget.arabic, 'EGP/30m', 'ج.م/٣٠ د')}';
+                                              }
+                                              return '$labelName · ${formatMoney(val.hourlyRate)} ${localized(widget.arabic, 'EGP/h', 'ج.م/س')}';
+                                            }(),
+                                            onTap: () => _selectSpace(val.id),
+                                          );
+                                        }).toList(),
+                                      ),
                                       if (item != null && ((item.imageUrl != null && item.imageUrl!.isNotEmpty) || item.description.isNotEmpty)) ...[
                                         _RoomDetailCard(
                                           item: item,
@@ -3583,7 +3605,7 @@ class _BookTabState extends State<BookTab> {
                                         const Divider(height: 1),
                                         // Section 2: Date & Time Picker
                                         Padding(
-                                          key: _timeStepKey,
+                                          key: _timeKeyFor(venue.id),
                                           padding: const EdgeInsets.fromLTRB(
                                               20, 18, 20, 10),
                                           child: Builder(
@@ -3859,7 +3881,7 @@ class _BookTabState extends State<BookTab> {
                                         const Divider(height: 1),
                                         // Section 3: Breadfast / Talabat Cart-Style Checkout Bar
                                         Padding(
-                                          key: _quoteStepKey,
+                                          key: _quoteKeyFor(venue.id),
                                           padding: const EdgeInsets.all(18),
                                           child: ReservationQuote(
                                             venue: venue,

@@ -6,8 +6,6 @@ import '../hagzy_api.dart';
 import '../models/models.dart';
 import '../theme/hagzy_theme.dart';
 import '../widgets/common_widgets.dart';
-import '../features/passport_wallet/passport_wallet.dart';
-import 'unified_payment_screen.dart';
 
 class CustomerProfileTab extends StatefulWidget {
   const CustomerProfileTab({
@@ -118,73 +116,6 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
     _emailController.dispose();
     _phoneController.dispose();
     super.dispose();
-  }
-
-  Future<void> _topUpWalletDialog(double currentBalance) async {
-    final arabic = widget.arabic;
-    if (!widget.isSignedIn) {
-      widget.onGoToSignIn?.call();
-      return;
-    }
-    TopUpWalletSheet.show(
-      context: context,
-      currentBalance: currentBalance,
-      isArabic: arabic,
-      onProceedToPayment: (amount) async {
-        await Navigator.push<bool>(
-          context,
-          hagzyPageRoute(
-            builder: (ctx) => UnifiedPaymentScreen(
-              bookingId:
-                  'wallet_topup_${DateTime.now().millisecondsSinceEpoch}',
-              amount: amount,
-              arabic: arabic,
-              isWalletTopUp: true,
-              authToken: widget.userToken,
-              api: widget.api,
-              venueName: localized(arabic, 'Hagzy In-App Wallet', 'محفظة حجزي'),
-              slotTimeFormatted: localized(
-                  arabic, 'Instant Wallet Credit', 'شحن فوري للرصيد'),
-              headcount: 1,
-              initialMethod: 'instapay',
-              receiverIpa: 'hagzy@instapay',
-              receiverWallet: '01041570557',
-              onPaymentVerified: () async {
-                await widget.onRefresh?.call();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: kSnackBarBg,
-                      content: Text(localized(
-                        arabic,
-                        'Top-up verified! Your wallet balance has been synced.',
-                        'تم تأكيد شحن المحفظة بنجاح وتحديث رصيدك.',
-                      )),
-                    ),
-                  );
-                }
-              },
-              onManualProofSubmitted: (proofMethod, ref) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: kSnackBarBg,
-                      content: Text(localized(
-                        arabic,
-                        'Top-up request submitted. Balance updates once verified.',
-                        'تم إرسال طلب الشحن. يتم تحديث الرصيد فور تأكيد التحويل.',
-                      )),
-                    ),
-                  );
-                }
-              },
-            ),
-          ),
-        );
-      },
-    );
   }
 
   Future<void> _submitProfileUpdate() async {
@@ -622,11 +553,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
             icon: Icons.account_balance_wallet_rounded,
             title:
                 '${widget.walletBalance.toStringAsFixed(0)} ${localized(arabic, 'EGP', 'ج.م')}',
-            subtitle: localized(arabic, 'Wallet', 'المحفظة'),
-            badge: signedIn ? localized(arabic, 'Top Up', 'شحن') : null,
-            onTap: signedIn
-                ? () => _topUpWalletDialog(widget.walletBalance)
-                : widget.onGoToSignIn,
+            subtitle: localized(arabic, 'Credits', 'الرصيد'),
+            onTap: signedIn ? widget.onViewBookings : widget.onGoToSignIn,
           ),
         ),
         const SizedBox(width: 10),
@@ -658,8 +586,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                           Text(
                             localized(
                               arabic,
-                              'Sign In for Hagzy Wallet',
-                              'سجّل الدخول لتفعيل محفظة حجزي',
+                              'Sign In to Manage Bookings',
+                              'سجّل الدخول لإدارة حجوزاتك',
                             ),
                             style: TextStyle(
                               fontWeight: FontWeight.w800,
@@ -671,8 +599,8 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                           Text(
                             localized(
                               arabic,
-                              'Sync your reservations, view passes & top up your wallet.',
-                              'زامن حجوزاتك واعرض تذاكر الدخول واشحن محفظتك.',
+                              'Sync your reservations, view QR passes & booking credits.',
+                              'زامن حجوزاتك واعرض تذاكر الدخول ورصيد الحجوزات.',
                             ),
                             style: TextStyle(fontSize: 12.5, color: kMuted),
                           ),
@@ -696,66 +624,57 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              HagzySurfaceCard(
-                padding: const EdgeInsets.all(18),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: kSurfaceTint,
-                        borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
-                      ),
-                      child: Icon(
-                        Icons.account_balance_wallet_rounded,
-                        color: kBrandAccent,
-                        size: 22,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            localized(arabic, 'Hagzy Wallet Balance', 'رصيد محفظة حجزي'),
-                            style: TextStyle(
-                              color: kMuted,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${formatMoney(widget.walletBalance)} ${localized(arabic, 'EGP available', 'جنيه متاح')}',
-                            style: hagzyMonoStyle(
-                              color: kInk,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 19,
-                              arabic: arabic,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    FilledButton.icon(
-                      onPressed: () => _topUpWalletDialog(widget.walletBalance),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: kAccentSurface,
-                        foregroundColor: kAccentOnSurface,
-                        minimumSize: const Size(44, 44),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(HagzyTokens.radiusMedium),
+              if (widget.walletBalance > 0) ...[
+                HagzySurfaceCard(
+                  padding: const EdgeInsets.all(18),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: kSurfaceTint,
+                          borderRadius:
+                              BorderRadius.circular(HagzyTokens.radiusMedium),
+                        ),
+                        child: Icon(
+                          Icons.account_balance_wallet_rounded,
+                          color: kBrandAccent,
+                          size: 22,
                         ),
                       ),
-                      icon: const Icon(Icons.add_rounded, size: 17, color: Colors.white),
-                      label: Text(localized(arabic, 'Top Up', 'شحن')),
-                    ),
-                  ],
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              localized(
+                                  arabic, 'Booking Credits', 'رصيد الحجوزات'),
+                              style: TextStyle(
+                                color: kMuted,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${formatMoney(widget.walletBalance)} ${localized(arabic, 'EGP available', 'جنيه متاح')}',
+                              style: hagzyMonoStyle(
+                                color: kInk,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 19,
+                                arabic: arabic,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
+                const SizedBox(height: 12),
+              ],
               _buildActivePromosSection(arabic),
             ],
           );
@@ -1753,14 +1672,12 @@ class _StatCard extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.subtitle,
-    this.badge,
     this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
-  final String? badge;
   final VoidCallback? onTap;
 
   @override
@@ -1779,50 +1696,18 @@ class _StatCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: isDark ? kVermilion : kObsidian,
-                    borderRadius: BorderRadius.circular(HagzyTokens.radiusXs),
-                  ),
-                  child: Icon(
-                    icon,
-                    size: 15,
-                    color: Colors.white,
-                  ),
-                ),
-                if (badge != null) ...[
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: kSurfaceTint,
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(color: kBorder),
-                      ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          badge!,
-                          maxLines: 1,
-                          style: hagzyMonoStyle(
-                            color: kInk,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            arabic: isArabicMode,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: isDark ? kVermilion : kObsidian,
+                borderRadius: BorderRadius.circular(HagzyTokens.radiusXs),
+              ),
+              child: Icon(
+                icon,
+                size: 15,
+                color: Colors.white,
+              ),
             ),
             const SizedBox(height: 10),
             Text(
