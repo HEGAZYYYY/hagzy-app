@@ -164,8 +164,8 @@ void main() {
     expect(find.textContaining('ج.م'), findsNothing);
     expect(find.textContaining('payment oracle'), findsNothing);
 
-    // Switch to Mobile Wallet tab
-    await tester.tap(find.textContaining('Mobile Wallet').first);
+    // Switch to Vodafone Cash tab
+    await tester.tap(find.textContaining('Vodafone Cash').first);
     await tester.pumpAndSettle();
 
     expect(find.text('15-min slot hold active'), findsOneWidget);

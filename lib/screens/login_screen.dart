@@ -288,7 +288,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           ));
         }
         token = 'demo_reviewer_token_2026';
-        walletBalance = 1000.0;
+        walletBalance = 0.0;
         resolvedName = 'App Reviewer';
         resolvedPhone = '01012345678';
       } else {
@@ -819,7 +819,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                 email: 'reviewer@hagzy.app',
                 phone: '01012345678',
                 token: 'demo_reviewer_token_2026',
-                walletBalance: 1000.0,
+                walletBalance: 0.0,
                 isAdmin: false,
               );
             },
@@ -1098,8 +1098,8 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                                 child: Text(
                                   localized(
                                     arabic,
-                                    'Live schedules with instant 15-minute slot holds, digital QR check-in, and protected InstaPay & wallet deposits.',
-                                    'مواعيد مباشرة مع تثبيت فوري لمدة ١٥ دقيقة، بطاقة دخول QR، وحماية كاملة للعربون عبر إنستاباي والمحفظة.',
+                                    'Live schedules with instant 15-minute slot holds, digital QR check-in, and direct venue reservation deposits.',
+                                    'مواعيد مباشرة مع تثبيت فوري لمدة ١٥ دقيقة، بطاقة دخول QR، وحجز مباشر مع المكان.',
                                   ),
                                   style: TextStyle(
                                     color: Colors.white.withValues(alpha: 0.78),

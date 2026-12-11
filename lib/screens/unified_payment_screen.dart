@@ -266,8 +266,8 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
           setState(() {
             _isCreatingIntent = false;
             _errorMessage = _localized(
-              'Enter a valid 11-digit Egyptian wallet number (010/011/012/015)',
-              'أدخل رقم محفظة مصري صحيح مكون من 11 رقم (010/011/012/015)',
+              'Enter a valid 11-digit Egyptian cash number (010/011/012/015)',
+              'أدخل رقم فودافون / أورنج كاش مصري صحيح مكون من 11 رقم (010/011/012/015)',
             );
           });
           return;
@@ -514,7 +514,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
               autofocus: true,
               keyboardType: isInsta ? TextInputType.text : TextInputType.phone,
               decoration: InputDecoration(
-                labelText: isInsta ? _localized('InstaPay Handle', 'عنوان انستاباي') : _localized('Wallet Number', 'رقم المحفظة'),
+                labelText: isInsta ? _localized('InstaPay Handle', 'عنوان انستاباي') : _localized('Cash Number', 'رقم فودافون / أورنج كاش'),
                 suffixText: isInsta ? '@instapay' : null,
                 prefixText: isInsta ? null : '+20 ',
                 filled: true,
@@ -648,8 +648,8 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                         Expanded(
                           child: Text(
                             _localized(
-                              'Notice: Minimum transfer on InstaPay & Vodafone Cash is 5 EGP. Payable amount is adjusted to 5 EGP (any excess reduces your venue bill or is added to your wallet).',
-                              'تنبيه: الحد الأدنى للتحويل عبر إنستاباي وفودافون كاش هو ٥ جنيه. تم ضبط المبلغ على ٥ جنيه (أي زيادة تُخصم من باقي حسابك في المكان أو تضاف لمحفظتك).',
+                              'Notice: Minimum transfer on InstaPay & Vodafone Cash is 5 EGP. Payable amount is adjusted to 5 EGP (any difference reduces your remaining balance at the venue).',
+                              'تنبيه: الحد الأدنى للتحويل عبر إنستاباي وفودافون كاش هو ٥ جنيه. تم ضبط المبلغ على ٥ جنيه (أي فرق يُخصم من باقي حسابك في المكان).',
                             ),
                             style: TextStyle(
                               color: isDark ? kWarning : const Color(0xFF92400E),
@@ -788,9 +788,9 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                   );
                 }
                 return _buildChannelTabButton(
-                  title: _localized('Mobile Wallet', 'محفظة إلكترونية'),
+                  title: _localized('Vodafone Cash', 'فودافون كاش'),
                   subtitle: 'Vodafone / Orange / e& / WE',
-                  icon: Icons.account_balance_wallet_rounded,
+                  icon: Icons.phone_android_rounded,
                   accentColor: const Color(0xFFE11D48),
                   isSelected: isSelected,
                   onTap: () => setState(
@@ -1227,7 +1227,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _localized('Send to Wallet Number:', 'حوّل إلى رقم المحفظة:'),
+                          _localized('Send directly to Venue Cash Number:', 'حوّل مباشرة لرقم كاش المكان:'),
                           style: TextStyle(fontSize: 12.0, color: kMuted),
                         ),
                         SelectableText(
@@ -1242,7 +1242,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                     icon: const Icon(Icons.copy_rounded, size: 18),
                     onPressed: () => _copyToClipboard(
                       widget.receiverWallet,
-                      _localized('Wallet number copied!', 'تم نسخ رقم المحفظة!'),
+                      _localized('Venue cash number copied!', 'تم نسخ رقم المكان!'),
                     ),
                   ),
                 ],
@@ -1251,7 +1251,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
           ),
         ),
         Text(
-          _localized('Your 11-Digit Mobile Wallet Number', 'رقم المحفظة الإلكترونية المحول منها'),
+          _localized('Your 11-Digit Cash Number (Sender)', 'رقم فودافون / أورنج كاش المحول منه (11 رقم)'),
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
@@ -1294,8 +1294,8 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
         const SizedBox(height: 8),
         Text(
           _localized(
-            'Supported wallets: Vodafone Cash, Orange Cash, e& money (Etisalat), WE Pay.',
-            'المحافظ المدعومة: فودافون كاش، أورنج كاش، اتصالات كاش (e& money)، وي باي (WE Pay).',
+            'Supported: Vodafone Cash, Orange Cash, e& money (Etisalat), WE Pay.',
+            'يدعم: فودافون كاش، أورنج كاش، اتصالات كاش (e& money)، وي باي (WE Pay).',
           ),
           style: TextStyle(fontSize: 12.0, color: kMuted),
         ),
@@ -1440,7 +1440,7 @@ class _UnifiedPaymentScreenState extends State<UnifiedPaymentScreen>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              isInsta ? _localized('Receiver InstaPay IPA', 'حساب انستاباي المستلم') : _localized('Receiver Wallet Number', 'رقم المحفظة المستلمة'),
+                              isInsta ? _localized('Venue InstaPay IPA', 'حساب انستاباي للمكان') : _localized('Venue Cash Number', 'رقم كاش المكان'),
                               style: TextStyle(fontSize: 12.0, color: kMuted),
                             ),
                             const SizedBox(height: 2),

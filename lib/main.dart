@@ -1840,7 +1840,7 @@ class _HagzyHomeState extends State<HagzyHome> {
           if (existingFavs.isEmpty) {
             await prefs.setStringList(kFavoriteStorageKey, [_venues.first.id]);
           }
-          await prefs.setDouble(HagzyWallet.keyWallet, 1000.0);
+          await prefs.setDouble(HagzyWallet.keyWallet, 0.0);
         } catch (_) {}
         if (_bookings.where((b) => !b.cancelled).isEmpty) {
           final seedVenue = _venues.first;
@@ -1865,7 +1865,7 @@ class _HagzyHomeState extends State<HagzyHome> {
               actualPaidAmount: seedPrice,
               status: 'confirmed',
               paymentStatus: 'paid',
-              paymentMethod: 'wallet',
+              paymentMethod: 'instapay',
               paymentReference: 'HAGZY-DEMO-PASS-01',
               qrSignature: 'hagzy-demo-qr-pass-2026',
               qrCheckInUrl:
@@ -1902,7 +1902,7 @@ class _HagzyHomeState extends State<HagzyHome> {
         _adminShowPhoneAuth = false;
         _adminPhoneCodeSent = false;
         _adminOtpController.clear();
-        _walletBalance = 1000.0;
+        _walletBalance = 0.0;
         _bookings = nextBookings;
         _customerBookings = List.of(nextBookings);
         _mode = 'admin';
@@ -3878,8 +3878,8 @@ class _HagzyHomeState extends State<HagzyHome> {
                   icon: Icons.bolt_rounded,
                   title: localized(
                     arabic,
-                    'Pay via InstaPay or Mobile Wallet',
-                    'الدفع عبر إنستاباي أو فودافون كاش',
+                    'Pay Venue Deposit (InstaPay / Vodafone Cash)',
+                    'دفع عربون المكان (إنستاباي أو فودافون كاش)',
                   ),
                   subtitle: localized(
                     arabic,
@@ -4157,8 +4157,8 @@ class _HagzyHomeState extends State<HagzyHome> {
         true,
         localized(
           arabic,
-          'Welcome to Hagzy WhatsApp Assistant!\nI can help you pay your deposit (InstaPay or Mobile Wallet), check your booking status, or connect you to live WhatsApp.',
-          'مرحباً بك في مساعد حجزي عبر واتساب!\nيمكنني مساعدتك في دفع العربون (إنستا باي أو محفظة الهاتف)، أو متابعة حالة حجزك.',
+          'Welcome to Hagzy WhatsApp Assistant!\nI can help you confirm your venue deposit (InstaPay or Vodafone Cash), check your booking status, or connect you to live WhatsApp.',
+          'مرحباً بك في مساعد حجزي عبر واتساب!\nيمكنني مساعدتك في تأكيد عربون المكان (إنستا باي أو فودافون كاش)، أو متابعة حالة حجزك.',
         ),
       ),
       if (activeBooking != null)
@@ -4194,14 +4194,14 @@ class _HagzyHomeState extends State<HagzyHome> {
           lower.contains('عربون')) {
         final insta = venue?.instaPayAddress.isNotEmpty == true
             ? venue!.instaPayAddress
-            : 'hagzy@instapay';
+            : 'venue@instapay';
         final vf = venue?.vodafoneCashNumber.isNotEmpty == true
             ? venue!.vodafoneCashNumber
             : '01041570557';
         return localized(
           arabic,
-          'Deposit Payment Options:\n1. InstaPay: Send to $insta\n2. Mobile Wallet (Vodafone / Orange / e& / WE): Send to $vf\n\nTip: You can also paste your transfer reference code right here in the chat!',
-          'طرق دفع العربون:\n١. إنستا باي: حوّل إلى $insta\n٢. محفظة الهاتف (فودافون كاش / أورنج / إي آند / وي): حوّل إلى $vf\n\nيمكنك أيضاً إرسال رقم العملية المرجعي هنا في المحادثة مباشرة!',
+          'Direct Venue Deposit Options:\n1. InstaPay: Send to $insta\n2. Vodafone / Orange / e& / WE Cash: Send to $vf\n\nTip: You can also paste your transfer reference code right here in the chat!',
+          'طرق دفع عربون المكان المباشرة:\n١. إنستا باي: حوّل إلى $insta\n٢. فودافون كاش / أورنج / إي آند / وي: حوّل إلى $vf\n\nيمكنك أيضاً إرسال رقم العملية المرجعي هنا في المحادثة مباشرة!',
         );
       }
       if (lower.contains('status') ||
@@ -4883,7 +4883,7 @@ class _HagzyHomeState extends State<HagzyHome> {
     final isReviewerSession =
         !shouldOpenAdmin && _isReviewerAccount(email, _customerToken);
     final double resolvedWallet =
-        isReviewerSession ? (walletBalance ?? 1000.0) : (walletBalance ?? _walletBalance);
+        isReviewerSession ? (walletBalance ?? 0.0) : (walletBalance ?? _walletBalance);
     List<Booking> nextReviewerBookings = _bookings;
 
     if (isReviewerSession) {
@@ -4924,7 +4924,7 @@ class _HagzyHomeState extends State<HagzyHome> {
             actualPaidAmount: seedPrice,
             status: 'confirmed',
             paymentStatus: 'paid',
-            paymentMethod: 'wallet',
+            paymentMethod: 'instapay',
             paymentReference: 'HAGZY-DEMO-PASS-01',
             qrSignature: 'hagzy-demo-qr-pass-2026',
             qrCheckInUrl:

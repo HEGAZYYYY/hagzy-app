@@ -1,7 +1,7 @@
 name: hagzy_app
 description: Hagzy (حجزي) Multi-Vertical Booking & Admin App for Egypt
 publish_to: 'none'
-version: 1.0.3+8
+version: 1.0.3+9
 
 environment:
   sdk: '>=3.2.0 <4.0.0'

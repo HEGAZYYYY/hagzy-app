@@ -26,9 +26,9 @@ WHAT YOU CAN BOOK ON HAGZY
 
 BUILT FOR SPEED & PEACE OF MIND
 • Live Availability & Instant Hold: See real open time slots and lock your spot with a guaranteed 15-minute hold while you complete checkout.
-• Flexible Egyptian Payments: Pay securely with your Hagzy Wallet, InstaPay, or Mobile Wallets (Vodafone Cash).
+• Direct Venue Confirmation: Confirm reservations directly with the venue via InstaPay or Vodafone Cash — no bank or card details stored.
 • Digital QR Check-In Pass: Every confirmed reservation generates a scannable pass with directions and venue details — no paper receipts needed.
-• 10-Minute Grace Period: Plans changed with your squad? Cancel within 10 minutes of confirmation for an instant 100% refund to your Hagzy Wallet.
+• 10-Minute Free Grace Period: Plans changed with your squad? Cancel within 10 minutes of confirmation with zero penalty.
 • Interactive Map & GPS Discovery: Find the closest open venues around Cairo, Giza, Alexandria, Kafr El Sheikh, Mansoura, and every governorate in Egypt.
 • Hagzy Lifestyle Passport: Build your reliability score to unlock loyalty perks and zero-deposit weekday bookings.
 • Bilingual & Theme Ready: Switch seamlessly between English and full Arabic (RTL), plus Light Mode and high-contrast Dark Mode.

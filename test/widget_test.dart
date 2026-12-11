@@ -249,7 +249,7 @@ void main() {
         find.text('Not confirmed until payment is verified'), findsOneWidget);
     expect(find.text('Paymob'), findsNothing);
     expect(find.text('Fawry'), findsNothing);
-    expect(find.text('Pay via InstaPay or Mobile Wallet'), findsOneWidget);
+    expect(find.text('Pay Venue Deposit (InstaPay / Vodafone Cash)'), findsOneWidget);
     expect(find.text('Continue in WhatsApp'), findsOneWidget);
     expect(
       find.textContaining(
@@ -360,7 +360,7 @@ void main() {
     await tester.tap(find.text('Payouts'));
     await tester.pumpAndSettle();
     expect(find.text('Payments, Gateway & Review Queue'), findsOneWidget);
-    expect(find.textContaining('automatic wallet transfers'), findsOneWidget);
+    expect(find.textContaining('incoming venue deposit transfers'), findsOneWidget);
   });
 
   testWidgets(
@@ -623,9 +623,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Pay Deposit'));
     await tester.pumpAndSettle();
-    expect(find.text('Pay via InstaPay or Mobile Wallet'), findsOneWidget);
+    expect(find.text('Pay Venue Deposit (InstaPay / Vodafone Cash)'), findsOneWidget);
 
-    await tester.tap(find.text('Pay via InstaPay or Mobile Wallet'));
+    await tester.tap(find.text('Pay Venue Deposit (InstaPay / Vodafone Cash)'));
     await tester.pumpAndSettle();
     expect(find.text('arena@instapay'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField).first, 'IPN-776655');
@@ -1186,7 +1186,7 @@ void main() {
 
     // Verify modal appears
     expect(find.text('15-Minute Guaranteed Slot Hold'), findsOneWidget);
-    expect(find.text('Verified InstaPay & Wallet Settlement'), findsOneWidget);
+    expect(find.text('Direct Venue Deposit Verification'), findsOneWidget);
 
     // Dismiss modal
     Navigator.pop(tester.element(find.text('15-Minute Guaranteed Slot Hold')));

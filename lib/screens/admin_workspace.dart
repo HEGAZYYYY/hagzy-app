@@ -2335,8 +2335,8 @@ class _PaymentTabState extends State<PaymentTab> {
           title: _t('Payments, Gateway & Review Queue',
               'المدفوعات وبوابة التحقق والمراجعة'),
           subtitle: _t(
-            'Monitor automatic wallet transfers and match any unmatched payments.',
-            'راقب التحويلات التلقائية وطابق أي تحويلات غير مربوطة بضغطة واحدة.',
+            'Monitor incoming venue deposit transfers and confirm any pending reservations.',
+            'راقب تحويلات عربون المكان التلقائية وأكّد أي حجوزات معلقة بضغطة واحدة.',
           ),
           icon: Icons.lock_outline,
         ),
@@ -2501,7 +2501,7 @@ class _PaymentTabState extends State<PaymentTab> {
                         TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 Text(
-                    'All customer deposits arrive into the central Hagzy wallet and are matched automatically by (Sender + Amount). Any ambiguous or unparsed transfers appear above in the Review Queue for 1-tap resolution.',
+                    'Customer reservation deposits are paid directly to the venue and verified automatically by (Sender + Amount). Any unverified transfers appear above in the Review Queue for 1-tap confirmation.',
                     style: TextStyle(color: kMuted)),
               ],
             ),

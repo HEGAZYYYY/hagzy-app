@@ -363,7 +363,7 @@ class _GoalGradientOnboardingScreenState
                     controller: _walletController,
                     keyboardType: TextInputType.phone,
                     decoration: InputDecoration(
-                      labelText: isAr ? 'رقم محفظة فودافون كاش / أورنج' : 'Mobile Wallet Number',
+                      labelText: isAr ? 'رقم فودافون / أورنج كاش' : 'Vodafone / Orange Cash Number',
                       hintText: '010xxxxxxxx',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),

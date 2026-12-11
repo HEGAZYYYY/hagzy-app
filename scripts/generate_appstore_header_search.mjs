@@ -424,7 +424,7 @@ function buildSearchResultsHtml({ isRtl }) {
         </p>
         <div class="chips">
           <span class="chip light">${isRtl ? 'حجز فوري' : 'Instant Hold'}</span>
-          <span class="chip">${isRtl ? 'إنستاباي ومحفظة' : 'InstaPay & Wallet'}</span>
+          <span class="chip">${isRtl ? 'مواعيد فورية' : 'Instant Booking'}</span>
           <span class="chip">${isRtl ? 'بوابة الشركاء' : 'Partner POS'}</span>
         </div>
       </div>

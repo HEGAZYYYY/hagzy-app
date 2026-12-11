@@ -24,7 +24,7 @@ Every text field below is programmatically verified against Apple App Store Conn
 `egypt,cairo,giza,alex,kora,courts,salons,gaming,pitch,escape,room,ps5,billiards,workspace,hagzi,club` *(100 chars)*
 
 ### Promotional Text (Max 170 characters — editable anytime without an app update)
-`Book padel courts, football pitches, barbershops & escape rooms across Egypt with live slots, instant QR passes, promo codes & 10-min grace refunds.` *(148 chars)*
+`Book padel courts, football pitches, gyms, barbershops & escape rooms across Egypt with live slots, instant QR passes, promo codes & 10-min free cancel.` *(152 chars)*
 
 ### Description (Max 4,000 characters)
 ```text
@@ -41,9 +41,9 @@ WHAT YOU CAN BOOK ON HAGZY
 BUILT FOR SPEED & PEACE OF MIND
 • Calm Home Launchpad: Jump straight into Sports, Grooming, Gaming & Escape, or Workspaces, see tonight's top venues, and tap active promo codes (WELCOME, HAGZY50, PADEL100).
 • Live Availability & 15-Min Hold: Lock your exact time slot with a guaranteed 15-minute hold while you complete checkout.
-• Egyptian Payment Rails: Pay seamlessly with Hagzy Wallet, InstaPay, or Mobile Wallets (Vodafone Cash).
-• Digital QR Check-In Pass: Every confirmed booking issues a verified scannable QR pass with directions, balance summary, and WhatsApp reminder timing.
-• 10-Minute Grace Refunds: Squad plans changed? Cancel within 10 minutes of confirmation for an instant 100% refund to your Hagzy Wallet.
+• Direct Venue Confirmation: Confirm reservations directly with the venue via InstaPay or Vodafone Cash — Hagzy never stores bank or card details.
+• Digital QR Check-In Pass: Every confirmed booking issues a verified scannable QR pass with directions, booking summary, and reminder timing.
+• 10-Minute Free Grace Window: Squad plans changed? Cancel within 10 minutes of confirmation with zero penalty.
 • Interactive Map & GPS Discovery: Find the closest open spots across Kafr El Sheikh, Cairo, Giza, Alexandria, Mansoura, Tanta, and every governorate in Egypt.
 • Bilingual & Theme Ready: Instant switch between English and full native Arabic (RTL), plus Light Mode and high-contrast Dark Mode.
 
@@ -84,7 +84,7 @@ Welcome to Hagzy 1.0.3!
 `مصر,القاهرة,الجيزة,اسكندرية,كفر,الشيخ,كورة,خماسي,تنس,حلاقة,حلاق,سبا,غرف,هروب,بلايستيشن,بلياردو,نادي` *(99 حرفاً)*
 
 ### النص الترويجي (بحد أقصى 170 حرفاً)
-`احجز ملاعب البادل وكرة القدم والصالونات وغرف الهروب في مصر فوراً — مواعيد لحظية، أكواد خصم، بطاقة دخول QR، واسترداد 100% خلال 10 دقائق.` *(135 حرفاً)*
+`احجز ملاعب البادل وكرة القدم والجيم والصالونات وغرف الهروب في مصر فوراً — مواعيد لحظية، أكواد خصم، بطاقة دخول QR، وإلغاء مجاني خلال 10 دقائق.` *(140 حرفاً)*
 
 ### الوصف (بحد أقصى 4,000 حرف)
 ```text
@@ -101,9 +101,9 @@ Welcome to Hagzy 1.0.3!
 مميزات مصممة لراحتك:
 • شاشة رئيسية سريعة: وصول فوري لكل الأقسام، أفضل الأماكن المتاحة الليلة، وأكواد خصم نشطة بضغطة واحدة (WELCOME، HAGZY50، PADEL100).
 • مواعيد لحظية وحجز مؤقت 15 دقيقة: ثبّت ميعادك فوراً مع ضمان حجز مؤقت 15 دقيقة أثناء الدفع.
-• طرق دفع مصرية مرنة: ادفع عبر محفظة حجزي، إنستاباي، أو المحافظ الإلكترونية (فودافون كاش).
-• بطاقة دخول QR فورية: كل حجز مؤكد يصدر تذكرة QR موثقة قابلة للمسح مع الاتجاهات وتفاصيل العربون وتذكير واتساب.
-• فترة سماح 10 دقائق: تغيرت خطة الشلة؟ ألغِ خلال 10 دقائق من التأكيد واسترد العربون 100% فوراً في محفظة حجزي.
+• تأكيد مباشر مع المكان: أكّد حجزك مباشرة مع المكان عبر إنستاباي أو فودافون كاش دون تخزين أي بيانات بنكية.
+• بطاقة دخول QR فورية: كل حجز مؤكد يصدر تذكرة QR موثقة قابلة للمسح مع الاتجاهات وتفاصيل الحجز والتذكير.
+• فترة سماح مجانية 10 دقائق: تغيرت خطة الشلة؟ ألغِ خلال 10 دقائق من التأكيد مجاناً بدون أي رسوم.
 • خريطة تفاعلية وGPS: اكتشف أقرب الأماكن المفتوحة في كفر الشيخ، القاهرة، الجيزة، الإسكندرية، المنصورة، طنطا، وكل محافظات مصر.
 • تجربة عربية كاملة ووضع ليلي: واجهة عربية أصلية (RTL) وإنجليزية مع وضع نهاري ووضع ليلي مريح للعين.
 
@@ -238,7 +238,7 @@ How to Sign In:
 3. Enter 123456 and tap "Verify & Sign In".
 
 Pre-Seeded Test State:
-- Signed-in customer profile ("App Reviewer") with 1,000 EGP in-app wallet balance.
+- Signed-in customer profile ("App Reviewer") with zero stored-value balance (Hagzy does not provide e-wallet or financial services).
 - 1 pre-seeded confirmed upcoming venue booking with a scannable QR Check-In Pass (visible under the "Bookings" tab and Home priority banner).
 - 1 saved favorite venue (visible under the "Explore" tab).
 - Full Partner Portal access: tap Profile -> "Partner Portal" (or tap "Partner Portal" on the sign-in screen and log in with reviewer@hagzy.app / OTP 123456) to inspect venue management, POS timeline, live camera QR scanner, analytics, and switch back to Customer App.
@@ -247,7 +247,7 @@ Pre-Seeded Test State:
 
 Guest Browsing & In-App Account Deletion (Guideline 5.1.1(v)):
 - Users can browse venues without signing in via "Explore Venues as Guest".
-- In-app account deletion can be tested at any time from Profile -> "Delete Account & Personal Data", which calls DELETE /api/customer/account on the backend and permanently clears all local session, wallet, favorite, and booking data before returning to the sign-in screen.
+- In-app account deletion can be tested at any time from Profile -> "Delete Account & Personal Data", which calls DELETE /api/customer/account on the backend and permanently clears all local session, favorite, and booking data before returning to the sign-in screen.
 ```
 
 ---

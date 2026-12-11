@@ -15,7 +15,7 @@ class AutomatedReceiptUploadSheet extends StatefulWidget {
   const AutomatedReceiptUploadSheet({
     super.key,
     required this.booking,
-    this.instapayAddress = 'hagzy@instapay',
+    this.instapayAddress = 'venue@instapay',
     this.walletNumber = '01041570557',
     this.existingOcrRefs = const {},
     required this.onVerified,
@@ -138,7 +138,7 @@ class _AutomatedReceiptUploadSheetState
             decoration: InputDecoration(
               hintText: isAr
                   ? 'الصق نص الإيصال من تطبيق إنستاباي أو فودافون كاش هنا للتحقق الفوري...'
-                  : 'Paste receipt text from InstaPay or Mobile Wallet for instant verification...',
+                  : 'Paste receipt text from InstaPay or Vodafone Cash for instant verification...',
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),

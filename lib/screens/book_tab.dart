@@ -4616,8 +4616,8 @@ class CustomerHero extends StatelessWidget {
                         Text(
                           localized(
                             arabic,
-                            'Instant Hold · InstaPay & Wallet',
-                            'تثبيت فوري · إنستاباي والمحفظة',
+                            'Instant Hold · Direct Venue Deposit',
+                            'تثبيت فوري · عربون مباشر للمكان',
                           ),
                           style: TextStyle(
                             color: kInk,

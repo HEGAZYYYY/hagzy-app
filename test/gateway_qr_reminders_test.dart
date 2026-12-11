@@ -131,7 +131,7 @@ void main() {
 
     expect(find.textContaining('EXACT phone number or InstaPay handle'), findsOneWidget);
 
-    await tester.tap(find.text('Mobile Wallet'));
+    await tester.tap(find.text('Vodafone Cash'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('EXACT phone number or InstaPay handle'), findsOneWidget);

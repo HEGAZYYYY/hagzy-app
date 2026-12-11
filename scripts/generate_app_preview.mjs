@@ -394,7 +394,7 @@ async function main() {
     { rawHref: pickRaw('02_explore_light.png'), screenMode: 'light', topBg: '#F7F5F0', botBg: '#F7F5F0', eyebrow: 'ALL 27 GOVERNORATES', caption: 'Padel, salons & lounges', tapDot: { x: 260, y: 740 } },
     { rawHref: pickRaw('03_booking_slots_dark.png'), screenMode: 'dark', topBg: '#121110', botBg: '#121110', eyebrow: 'LIVE AVAILABILITY', caption: 'Pick court & instant slot' },
     { rawHref: pickRaw('04_qr_pass_dark.png'), screenMode: 'dark', topBg: '#090808', botBg: '#090808', eyebrow: 'HMAC-VERIFIED TICKET', caption: 'Scan QR & walk right in' },
-    { rawHref: pickRaw('05_bookings_light.png'), screenMode: 'light', topBg: '#F7F5F0', botBg: '#F7F5F0', eyebrow: 'WALLET & INSTAPAY', caption: '10-min 100% grace refund' },
+    { rawHref: pickRaw('05_bookings_light.png'), screenMode: 'light', topBg: '#F7F5F0', botBg: '#F7F5F0', eyebrow: 'LIVE RESERVATIONS', caption: '10-min free cancel window' },
     { rawHref: pickRaw('07_partner_pos_dark.png'), screenMode: 'dark', topBg: '#121110', botBg: '#121110', eyebrow: 'FOR VENUE OWNERS', caption: 'Built-in POS & QR scanner' },
     { isEndCard: true, eyebrow: 'Padel · Football · Salons · Gaming', caption: 'Book smarter across Egypt.' },
   ];
@@ -405,7 +405,7 @@ async function main() {
     { rawHref: pickRaw('ar_02_explore_light.png', '02_explore_light.png'), screenMode: 'light', topBg: '#F7F5F0', botBg: '#F7F5F0', rtl: true, eyebrow: 'جميع الـ 27 محافظة', caption: 'بادل، صالونات وغرف هروب', tapDot: { x: 620, y: 740 } },
     { rawHref: pickRaw('ar_03_booking_slots_dark.png', '03_booking_slots_dark.png'), screenMode: 'dark', topBg: '#121110', botBg: '#121110', rtl: true, eyebrow: 'مواعيد لحظية', caption: 'اختر الملعب والمدة فوراً' },
     { rawHref: pickRaw('ar_04_qr_pass_dark.png', '04_qr_pass_dark.png'), screenMode: 'dark', topBg: '#090808', botBg: '#090808', rtl: true, eyebrow: 'تذكرة دخول موثقة', caption: 'امسح الـ QR وادخل فوراً' },
-    { rawHref: pickRaw('ar_05_bookings_light.png', '05_bookings_light.png'), screenMode: 'light', topBg: '#F7F5F0', botBg: '#F7F5F0', rtl: true, eyebrow: 'محفظة وإنستاباي', caption: 'استرداد 100% خلال 10 دقائق' },
+    { rawHref: pickRaw('ar_05_bookings_light.png', '05_bookings_light.png'), screenMode: 'light', topBg: '#F7F5F0', botBg: '#F7F5F0', rtl: true, eyebrow: 'حجوزات فورية', caption: 'إلغاء مجاني خلال 10 دقائق' },
     { rawHref: pickRaw('ar_07_partner_pos_dark.png', '07_partner_pos_dark.png'), screenMode: 'dark', topBg: '#121110', botBg: '#121110', rtl: true, eyebrow: 'بوابة الشركاء', caption: 'أدِر مكانك وماسح QR مباشر' },
     { isEndCard: true, rtl: true, eyebrow: 'بادل · كورة · صالونات · ألعاب', caption: 'احجز أسرع في كل مصر.' },
   ];

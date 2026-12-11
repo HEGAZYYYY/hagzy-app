@@ -509,7 +509,7 @@ void main() {
       expect(find.text('Profile'), findsWidgets);
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getDouble(HagzyWallet.keyWallet), 1000.0);
+      expect(prefs.getDouble(HagzyWallet.keyWallet), 0.0);
       final favs = prefs.getStringList(kFavoriteStorageKey);
       expect(favs, isNotNull);
       expect(favs, isNotEmpty);

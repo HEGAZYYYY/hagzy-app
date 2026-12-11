@@ -265,8 +265,8 @@ function buildShowcaseBookings() {
       depositAmount: 115,
       dueNow: 0,
       actualPaidAmount: 115,
-      paymentMethod: 'wallet',
-      paymentReference: 'WALLET-HAGZY-8842',
+      paymentMethod: 'instapay',
+      paymentReference: 'INSTAPAY-VENUE-8842',
       status: 'confirmed',
       confirmed: true,
       cancelled: false,
@@ -337,7 +337,7 @@ async function seedStateAndReload(
     localStorage.setItem('flutter.hagzy_language_v1', ${JSON.stringify(JSON.stringify(language))});
     localStorage.setItem('flutter.hagzy_dark_mode_v1', ${JSON.stringify(JSON.stringify(darkMode))});
     localStorage.setItem('flutter.hagzy_customer_area', ${JSON.stringify(JSON.stringify(area))});
-    localStorage.setItem('flutter.hagzy_customer_wallet_balance', '1000.0');
+    localStorage.setItem('flutter.hagzy_customer_wallet_balance', '0.0');
     localStorage.setItem('flutter.hagzy_favorite_venues_v1', ${JSON.stringify(JSON.stringify(['v_1796245410021', 'ven_993e9db6']))});
     localStorage.setItem('flutter.hagzy_customer_profile_v1', ${JSON.stringify(JSON.stringify(JSON.stringify(profile)))});
     localStorage.setItem('flutter.hagzy_app_data_v1', ${JSON.stringify(JSON.stringify(JSON.stringify(appData)))});

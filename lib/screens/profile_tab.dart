@@ -1107,12 +1107,12 @@ class _CustomerProfileTabState extends State<CustomerProfileTab> {
                       iconColor: kInfoBlue,
                       title: localized(
                           arabic,
-                          'Verified InstaPay & Wallet Settlement',
-                          'تحقق آلي من مدفوعات انستاباي والمحافظ'),
+                          'Direct Venue Deposit Verification',
+                          'التحقق المباشر من عربون المكان'),
                       description: localized(
                         arabic,
-                        'InstaPay and Egyptian mobile wallet transfers are matched server-side with automatic confirmation or verified by the venue. Card details are never stored.',
-                        'يتم مطابقة تحويلات إنستاباي ومحافظ الهاتف آلياً على السيرفر أو مراجعتها من المكان دون تخزين أي بيانات بنكية.',
+                        'Venue reservation deposits via InstaPay or Vodafone Cash are paid directly to the venue and verified automatically for instant QR check-in. Hagzy never stores bank or card details.',
+                        'يتم دفع عربون الحجز مباشرة للمكان عبر إنستاباي أو فودافون كاش مع التحقق التلقائي لإصدار تذكرة QR فوراً، ولا يقوم حجزي بتخزين أي بيانات بنكية أو بطاقات.',
                       ),
                     ),
                     const SizedBox(height: 12),

@@ -109,7 +109,7 @@ class _GracePeriodCountdownBannerState
                   visualDensity: VisualDensity.compact,
                 ),
                 child: Text(
-                  widget.isArabic ? 'إلغاء واسترداد' : 'Cancel & Refund',
+                  widget.isArabic ? 'إلغاء مجاني' : 'Cancel Free',
                   style: const TextStyle(
                       fontWeight: FontWeight.w800, fontSize: 12),
                 ),
@@ -119,8 +119,8 @@ class _GracePeriodCountdownBannerState
           const SizedBox(height: 6),
           Text(
             widget.isArabic
-                ? 'نسق مع الشلة على واتساب براحتك! لو غيرتوا رأيكم خلال العد التنازلي، يُسترد العربون ١٠٠٪ فوراً في محفظة حجزي.'
-                : 'Coordinate with your squad on WhatsApp! If plans change during the countdown, 100% of your deposit is refunded instantly to your Hagzy Wallet.',
+                ? 'نسق مع الشلة على واتساب براحتك! يمكنك الإلغاء مجاناً خلال فترة السماح لتحرير الموعد بدون أي رسوم.'
+                : 'Coordinate with your squad on WhatsApp! If plans change during the countdown, cancel for free with zero penalty.',
             style: TextStyle(
               fontSize: 12.0,
               color: isDark

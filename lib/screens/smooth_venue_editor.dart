@@ -1165,7 +1165,7 @@ class _SmoothVenueEditorDialogState extends State<SmoothVenueEditorDialog> {
                   controller: _vodafoneCashController,
                   keyboardType: TextInputType.phone,
                   decoration: InputDecoration(
-                    labelText: isAr ? 'رقم المحفظة الإلكترونية (فودافون كاش)' : 'Mobile Wallet (Vodafone Cash)',
+                    labelText: isAr ? 'رقم فودافون / أورنج كاش للمكان' : 'Vodafone / Orange Cash Number',
                     hintText: '010xxxxxxxx',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     prefixIcon: const Icon(Icons.phone_android_rounded),
