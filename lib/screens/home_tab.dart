@@ -59,6 +59,12 @@ class HomeTab extends StatelessWidget {
   String _firstName() {
     final trimmed = customerName.trim();
     if (trimmed.isEmpty) return '';
+    final lower = trimmed.toLowerCase();
+    if (lower == 'apple member' ||
+        lower == 'hagzy member' ||
+        lower == 'customer') {
+      return '';
+    }
     return trimmed.split(RegExp(r'\s+')).first;
   }
 

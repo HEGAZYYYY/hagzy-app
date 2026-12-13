@@ -107,4 +107,37 @@ void main() {
 
     expect(find.text('What should we call you?'), findsNothing);
   });
+
+  testWidgets(
+      'Sign in with Apple / privaterelay email never prompts for full name even when name prompt is enabled',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    HagzyHome.enableNamePromptInTest = true;
+    addTearDown(() => HagzyHome.enableNamePromptInTest = false);
+    await tester.pumpWidget(const HagzyApp());
+    await tester.pumpAndSettle();
+
+    // Sign in via email OTP using an Apple Private Relay address (no name entered)
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Email Address'),
+      'xyz123@privaterelay.appleid.com',
+    );
+    await tester.pumpAndSettle();
+
+    final loginBtn = find.text('Log In').first;
+    await tester.ensureVisible(loginBtn);
+    await tester.tap(loginBtn);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).last, '123456');
+    await tester.pumpAndSettle();
+
+    final verifyBtn = find.text('Verify & Sign In');
+    await tester.ensureVisible(verifyBtn);
+    await tester.tap(verifyBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('What should we call you?'), findsNothing);
+    expect(find.text('Welcome back, Apple'), findsNothing);
+  });
 }

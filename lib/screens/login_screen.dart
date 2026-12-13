@@ -33,6 +33,7 @@ class CustomerLoginScreen extends StatefulWidget {
     String? token,
     double? walletBalance,
     bool? isAdmin,
+    bool skipNamePrompt,
   }) onSignIn;
   final ValueChanged<String> onChangeLanguage;
   final VoidCallback? onSwitchToAdmin;
@@ -556,9 +557,9 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           return;
         }
         final token = res['token'] as String?;
-        final name = res['name'] as String? ?? 'Apple Member';
-        final email = res['email'] as String? ?? '';
-        final phone = res['phone'] as String? ?? '';
+        String resolvedName = res['name'] as String? ?? 'Apple Member';
+        String resolvedEmail = res['email'] as String? ?? '';
+        String resolvedPhone = res['phone'] as String? ?? '';
         final avatar = res['avatar'] as String? ?? '';
         final providerId = res['providerId'] as String?;
 
@@ -585,8 +586,8 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           try {
             final backendRes = await widget.api.signInWithSocial(
               provider: 'apple',
-              email: email,
-              name: name,
+              email: resolvedEmail,
+              name: resolvedName,
               avatar: avatar,
               providerId: providerId,
               idToken: token,
@@ -595,6 +596,12 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
             if (backendRes['customer'] is Map<String, dynamic>) {
               final cust = backendRes['customer'] as Map<String, dynamic>;
               walletBalance = (cust['walletBalance'] as num?)?.toDouble();
+              final backendName = (cust['name'] as String?)?.trim() ?? '';
+              final backendEmail = (cust['email'] as String?)?.trim() ?? '';
+              final backendPhone = (cust['phone'] as String?)?.trim() ?? '';
+              if (backendName.isNotEmpty) resolvedName = backendName;
+              if (backendEmail.isNotEmpty) resolvedEmail = backendEmail;
+              if (backendPhone.isNotEmpty) resolvedPhone = backendPhone;
             }
             if (backendRes['token'] is String &&
                 (backendRes['token'] as String).isNotEmpty) {
@@ -615,12 +622,13 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         }
 
         await widget.onSignIn(
-          name: name,
-          email: email,
-          phone: phone,
+          name: resolvedName,
+          email: resolvedEmail,
+          phone: resolvedPhone,
           token: sessionToken,
           walletBalance: walletBalance,
           isAdmin: isAdmin,
+          skipNamePrompt: true,
         );
 
         if (mounted) {

@@ -148,6 +148,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Owner Password Sign In'), findsOneWidget);
       expect(find.text('Sign In to Owner Portal'), findsOneWidget);
+
+      // App Store reviewer credentials (reviewer@hagzy.app / 123456) must unlock Owner Portal cleanly
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Owner Email'),
+        'reviewer@hagzy.app',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Password'),
+        '123456',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Sign In to Owner Portal'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Invalid credentials'), findsNothing);
+      expect(find.text('POS timeline'), findsWidgets);
     },
   );
 }

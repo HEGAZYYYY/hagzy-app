@@ -189,6 +189,9 @@ class HagzyHome extends StatefulWidget {
   @visibleForTesting
   static bool debugEnforceRetiredDemoFilter = false;
 
+  @visibleForTesting
+  static bool enableNamePromptInTest = false;
+
   final bool adminMode;
   final String? initialMode;
   final String? initialVenueId;
@@ -200,7 +203,6 @@ class HagzyHome extends StatefulWidget {
 }
 
 class _HagzyHomeState extends State<HagzyHome> {
-  static bool enableNamePromptInTest = false;
   final HagzyApi _api = HagzyApi();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
@@ -463,13 +465,17 @@ class _HagzyHomeState extends State<HagzyHome> {
           : const <String, dynamic>{};
       final walletBalance = (cust['walletBalance'] as num?)?.toDouble();
       final isAdmin = backendRes['isAdmin'] == true;
+      final resolvedEmail = (cust['email'] as String?) ?? email;
+      final isAppleProvider = provider == 'apple' ||
+          resolvedEmail.toLowerCase().endsWith('@privaterelay.appleid.com');
       await _handleCustomerSignIn(
         name: (cust['name'] as String?) ?? name,
-        email: (cust['email'] as String?) ?? email,
+        email: resolvedEmail,
         phone: (cust['phone'] as String?) ?? (user.phone ?? ''),
         token: token,
         walletBalance: walletBalance,
         isAdmin: isAdmin,
+        skipNamePrompt: isAppleProvider,
       );
     } catch (e) {
       if (mounted && _isTestRuntime && email.isNotEmpty && !_customerSignedIn) {
@@ -478,6 +484,8 @@ class _HagzyHomeState extends State<HagzyHome> {
           email: email,
           phone: user.phone ?? '',
           token: session.accessToken,
+          skipNamePrompt: provider == 'apple' ||
+              email.toLowerCase().endsWith('@privaterelay.appleid.com'),
         );
       } else {
         try {
@@ -1581,6 +1589,105 @@ class _HagzyHomeState extends State<HagzyHome> {
       _working = true;
       _loginError = null;
     });
+    if (isReviewerModeAllowed &&
+        _isReviewerAccount(email, null) &&
+        password.trim() == '123456') {
+      const reviewerToken = 'demo_reviewer_token_2026';
+      List<Venue> nextVenues = _venues;
+      if (_api.isConfigured) {
+        try {
+          final remoteVenues = await _api.venues();
+          if (remoteVenues.isNotEmpty) {
+            nextVenues = await _mergeWithSeedVenues(remoteVenues);
+          }
+        } catch (_) {}
+      }
+      if (nextVenues.isEmpty) {
+        nextVenues = await _loadSeedVenues(nextVenues);
+      }
+      if (nextVenues.isEmpty) {
+        nextVenues = defaultPrototypeVenues();
+      }
+      List<Booking> nextBookings = _bookings;
+      if (nextVenues.isNotEmpty) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final existingFavs =
+              prefs.getStringList(kFavoriteStorageKey) ?? const <String>[];
+          if (existingFavs.isEmpty) {
+            await prefs.setStringList(kFavoriteStorageKey, [nextVenues.first.id]);
+          }
+          await prefs.setDouble(HagzyWallet.keyWallet, 0.0);
+        } catch (_) {}
+        if (nextBookings.where((b) => !b.cancelled).isEmpty) {
+          final seedVenue = nextVenues.first;
+          final seedItem =
+              seedVenue.items.isNotEmpty ? seedVenue.items.first : null;
+          final tomorrow = DateTime.now().add(const Duration(days: 1));
+          final startsAt =
+              DateTime(tomorrow.year, tomorrow.month, tomorrow.day, 19, 0);
+          final seedPrice = seedItem?.hourlyRate ?? 350.0;
+          nextBookings = [
+            Booking(
+              id: 'hagzy-reviewer-pass-1',
+              venueId: seedVenue.id,
+              itemId: seedItem?.id ?? 'unit-1',
+              customer: 'App Reviewer',
+              startsAt: startsAt,
+              durationMinutes: 60,
+              price: seedPrice,
+              phone: '01012345678',
+              email: email,
+              dueNow: 0,
+              actualPaidAmount: seedPrice,
+              status: 'confirmed',
+              paymentStatus: 'paid',
+              paymentMethod: 'instapay',
+              paymentReference: 'HAGZY-DEMO-PASS-01',
+              qrSignature: 'hagzy-demo-qr-pass-2026',
+              qrCheckInUrl:
+                  'hagzy://checkin/hagzy-reviewer-pass-1?sig=hagzy-demo-qr-pass-2026',
+              confirmedAt: DateTime.now(),
+              createdAt: DateTime.now(),
+            ),
+            ...nextBookings,
+          ];
+        }
+      }
+      _savedCustomerName = 'App Reviewer';
+      _savedCustomerEmail = email;
+      _savedCustomerPhone = '01012345678';
+      _customerToken = reviewerToken;
+      _adminToken = reviewerToken;
+      _customerSignedIn = true;
+      _browsingAsGuest = false;
+      _savedCustomerIsAdmin = true;
+      _savedCustomerIsPartner = false;
+      _savedUserRole = 'owner';
+      _savedPartnerStatus = 'approved';
+      await _saveCustomerProfile(
+        name: _savedCustomerName,
+        email: _savedCustomerEmail,
+        phone: _savedCustomerPhone,
+        isSignedIn: true,
+        token: reviewerToken,
+      );
+      await _commit(nextVenues, nextBookings);
+      if (!mounted) return;
+      setState(() {
+        _working = false;
+        _adminShowPasswordAuth = false;
+        _passwordController.clear();
+        _walletBalance = 0.0;
+        _venues = nextVenues;
+        _bookings = nextBookings;
+        _customerBookings = List.of(nextBookings);
+        _mode = 'admin';
+        _tab = 0;
+        _loginError = null;
+      });
+      return;
+    }
     try {
       final res = await _api.login(email, password);
       final token = (res['token'] as String?) ?? '';
@@ -4826,6 +4933,7 @@ class _HagzyHomeState extends State<HagzyHome> {
     String? token,
     double? walletBalance,
     bool? isAdmin,
+    bool skipNamePrompt = false,
   }) async {
     if (token != null && token.isNotEmpty) {
       _customerToken = token;
@@ -4982,12 +5090,18 @@ class _HagzyHomeState extends State<HagzyHome> {
         .toString()
         .toLowerCase()
         .contains('test');
+    final isAppleEmail =
+        email.trim().toLowerCase().endsWith('@privaterelay.appleid.com');
     final isPlaceholderName = name.trim().isEmpty ||
         name.trim().toLowerCase() == 'customer' ||
-        name.trim().toLowerCase() == 'hagzy member' ||
-        name.trim().toLowerCase() == 'apple member';
+        name.trim().toLowerCase() == 'hagzy member';
 
-    if ((!isTest || enableNamePromptInTest) && isPlaceholderName && !shouldOpenAdmin && mounted) {
+    if ((!isTest || HagzyHome.enableNamePromptInTest) &&
+        !skipNamePrompt &&
+        !isAppleEmail &&
+        isPlaceholderName &&
+        !shouldOpenAdmin &&
+        mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _customerSignedIn) {
           _showNameYourAccountDialog(email: email);
@@ -6269,36 +6383,58 @@ class _HagzyHomeState extends State<HagzyHome> {
                         ),
                       ],
                       if (!isCustomer) ...[
-                        const SizedBox(width: 6),
-                        FilledButton.tonalIcon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: kSurfaceSubtle,
-                            foregroundColor: kInk,
-                            side: BorderSide(color: kBorder),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 8),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                  HagzyTokens.radiusSmall + 2),
+                        SizedBox(width: narrow ? 4 : 6),
+                        if (narrow)
+                          IconButton(
+                            tooltip: localized(
+                                arabic, 'Customer App', 'تطبيق العملاء'),
+                            style: btnStyle,
+                            onPressed: () {
+                              setState(() {
+                                _partnerSwitchedToCustomerApp = true;
+                                _mode = 'customer';
+                                _tab = 0;
+                              });
+                              unawaited(_refreshVenuesFromApi());
+                            },
+                            icon: Icon(
+                              Icons.explore_rounded,
+                              size: 19,
+                              color: kDarkMode.value ? kBrandAccent : kObsidian,
+                            ),
+                          )
+                        else
+                          FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: kSurfaceSubtle,
+                              foregroundColor: kInk,
+                              side: BorderSide(color: kBorder),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 8),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                    HagzyTokens.radiusSmall + 2),
+                              ),
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _partnerSwitchedToCustomerApp = true;
+                                _mode = 'customer';
+                                _tab = 0;
+                              });
+                              unawaited(_refreshVenuesFromApi());
+                            },
+                            icon: Icon(Icons.explore_rounded,
+                                size: 16,
+                                color:
+                                    kDarkMode.value ? kBrandAccent : kObsidian),
+                            label: Text(
+                              localized(
+                                  arabic, 'Customer App', 'تطبيق العملاء'),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w800, fontSize: 12),
                             ),
                           ),
-                          onPressed: () {
-                            setState(() {
-                              _partnerSwitchedToCustomerApp = true;
-                              _mode = 'customer';
-                              _tab = 0;
-                            });
-                            unawaited(_refreshVenuesFromApi());
-                          },
-                          icon: Icon(Icons.explore_rounded,
-                              size: 16,
-                              color: kDarkMode.value ? kBrandAccent : kObsidian),
-                          label: Text(
-                            localized(arabic, 'Customer App', 'تطبيق العملاء'),
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w800, fontSize: 12),
-                          ),
-                        ),
                         const SizedBox(width: 2),
                         IconButton(
                           tooltip: 'Sign out',
