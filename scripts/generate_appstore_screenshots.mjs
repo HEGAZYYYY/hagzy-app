@@ -13,6 +13,7 @@ const OUT_IOS_EN = path.join(ROOT, 'store_assets', 'app_store', 'iphone_6_9');
 const OUT_IOS_AR = path.join(ROOT, 'store_assets', 'app_store', 'iphone_6_9_ar');
 const OUT_IPAD = path.join(ROOT, 'store_assets', 'app_store', 'ipad_13');
 const OUT_PLAY_PHONE = path.join(ROOT, 'store_assets', 'google_play', 'phone');
+const OUT_PLAY_PHONE_AR = path.join(ROOT, 'store_assets', 'google_play', 'phone_ar');
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -31,7 +32,7 @@ if (!fs.existsSync(RAW_DIR) || !fs.existsSync(path.join(RAW_DIR, '01_home_light.
   process.exit(1);
 }
 
-for (const d of [TMP_DIR, OUT_IOS_EN, OUT_IOS_AR, OUT_IPAD, OUT_PLAY_PHONE]) {
+for (const d of [TMP_DIR, OUT_IOS_EN, OUT_IOS_AR, OUT_IPAD, OUT_PLAY_PHONE, OUT_PLAY_PHONE_AR]) {
   fs.mkdirSync(d, { recursive: true });
 }
 
@@ -973,12 +974,21 @@ async function main() {
       console.log(`  ✓ ${s.file}`);
     }
 
-    console.log('\n[4/4] Rendering Google Play Phone English (1080x1920)...');
+    console.log('\n[4/5] Rendering Google Play Phone English (1080x1920)...');
     for (const s of EN_SLIDES) {
       const htmlPath = path.join(TMP_DIR, `play_${s.file}.html`);
       const pngPath = path.join(TMP_DIR, `play_${s.file}`);
       await cdp.renderHtmlToPng(buildPhoneSlideHtml(s, { width: 1080, height: 1920 }), htmlPath, pngPath, 1080, 1920);
       convertJobs.push({ src: pngPath, dst: path.join(OUT_PLAY_PHONE, s.file), w: 1080, h: 1920 });
+      console.log(`  ✓ ${s.file}`);
+    }
+
+    console.log('\n[5/5] Rendering Google Play Phone Arabic RTL (1080x1920)...');
+    for (const s of AR_SLIDES) {
+      const htmlPath = path.join(TMP_DIR, `play_ar_${s.file}.html`);
+      const pngPath = path.join(TMP_DIR, `play_ar_${s.file}`);
+      await cdp.renderHtmlToPng(buildPhoneSlideHtml(s, { width: 1080, height: 1920 }), htmlPath, pngPath, 1080, 1920);
+      convertJobs.push({ src: pngPath, dst: path.join(OUT_PLAY_PHONE_AR, s.file), w: 1080, h: 1920 });
       console.log(`  ✓ ${s.file}`);
     }
   } finally {
